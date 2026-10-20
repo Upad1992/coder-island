@@ -360,7 +360,7 @@ struct IslandView: View {
             if agentManager.sessions.isEmpty && viewModel.pendingPermissions.isEmpty && viewModel.pendingAsks.isEmpty {
                 emptyState
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 4) {
                         ForEach(agentManager.sessions) { session in
                             SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
@@ -917,7 +917,8 @@ struct SessionCard: View {
                     question: hookAsk.question,
                     options: hookAsk.options,
                     onSelect: { label in viewModel.answerAsk(hookAsk.id, answer: label) },
-                    userMessage: session.lastUserMessage
+                    userMessage: session.lastUserMessage,
+                    onCancel: { viewModel.cancelAsk(hookAsk.id) }
                 )
             } else if session.status == .waiting && session.askQuestion != nil {
                 AskCardSwiftUI(

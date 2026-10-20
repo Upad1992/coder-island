@@ -637,6 +637,13 @@ enum ParserTests {
             ) {
                 AgentSession.normalizedTTYPath(fromPSOutput: "??") == nil
                     && AgentSession.normalizedTTYPath(fromPSOutput: "   \n") == nil
+            },
+            LogicTestCase(
+                "Cancelling a question denies it instead of leaving it pending",
+                note: "an empty reply keeps Claude waiting; a deny is the ESC-equivalent"
+            ) {
+                let json = HookServer.buildAskCancelHookOutput()
+                return json.contains("\"behavior\":\"deny\"") && json.contains("cancelled the question")
             }
         ]
     }

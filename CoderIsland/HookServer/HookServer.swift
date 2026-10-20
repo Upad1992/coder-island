@@ -313,6 +313,38 @@ class HookServer {
         }
     }
 
+    /// User dismissed the question in the notch without answering it.
+    /// Answering with a deny is what makes Claude stop waiting and move
+    /// on (the same outcome as pressing ESC in its own UI); an empty
+    /// object would leave the prompt pending.
+    func cancelAsk(requestId: String) {
+        queue.async {
+            guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
+            pending.reply(Data(HookServer.buildAskCancelHookOutput().utf8))
+        }
+    }
+
+    /// Cancelling from the notch is the equivalent of ESC in the terminal:
+    /// the question is dismissed and Claude carries on without an answer.
+    /// An empty `{}` would not do that — it means "no decision", so Claude
+    /// keeps waiting on its own prompt. A deny is what actually cancels.
+    static func buildAskCancelHookOutput() -> String {
+        let output: [String: Any] = [
+            "hookSpecificOutput": [
+                "hookEventName": "PermissionRequest",
+                "decision": [
+                    "behavior": "deny",
+                    "message": "User cancelled the question in Coder Island and declined to answer. Continue without asking again."
+                ]
+            ]
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: output, options: []),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return "{}"
+    }
+
     /// Build the JSON the AskUserQuestion permission hook returns to
     /// Claude Code. The shape is the same as a regular permission "allow"
     /// response, BUT we ALSO inject `updatedInput` which contains the

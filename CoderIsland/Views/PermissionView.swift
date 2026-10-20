@@ -9,7 +9,6 @@ struct PermissionBannerView: View {
     /// Receives the optional "what to do instead" text. Empty means a plain deny.
     let onDeny: (String) -> Void
 
-    @State private var isEnteringDenyReason = false
     @State private var denyReason = ""
 
     private let orangeColor = Color.orange
@@ -81,45 +80,35 @@ struct PermissionBannerView: View {
                     label: "No, and tell Claude what to do differently",
                     tint: Color.red.opacity(0.75),
                     bg: Color(red: 0.32, green: 0.1, blue: 0.1),
-                    action: { isEnteringDenyReason = true }
+                    action: submitDeny
                 )
 
-                // Claude Code asks for a replacement instruction here rather
-                // than just rejecting. Leaving it empty still denies.
-                if isEnteringDenyReason {
-                    HStack(spacing: 6) {
-                        TextField("Tell Claude what to do instead…", text: $denyReason)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11, design: .monospaced))
+                // Always visible, matching the ask card: whatever is in the
+                // box becomes the deny message, an empty send is a plain deny.
+                HStack(spacing: 6) {
+                    TextField("Tell Claude what to do instead — send empty to just deny", text: $denyReason)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.white)
+                        .padding(6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.white.opacity(0.08))
+                        )
+                        .onSubmit { submitDeny() }
+
+                    Button(action: submitDeny) {
+                        Text("Send")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundColor(.white)
-                            .padding(6)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(
                                 RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.white.opacity(0.08))
+                                    .fill(Color.red.opacity(0.35))
                             )
-                            .onSubmit { submitDeny() }
-
-                        Button(action: submitDeny) {
-                            Text("Send")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(Color.red.opacity(0.35))
-                                )
-                        }
-                        .buttonStyle(.plain)
-
-                        Button(action: { isEnteringDenyReason = false }) {
-                            Text("Cancel")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(.gray)
-                                .padding(.horizontal, 6)
-                        }
-                        .buttonStyle(.plain)
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -130,7 +119,7 @@ struct PermissionBannerView: View {
 
     private func submitDeny() {
         let trimmed = denyReason.trimmingCharacters(in: .whitespacesAndNewlines)
-        isEnteringDenyReason = false
+        denyReason = ""
         onDeny(trimmed)
     }
 
@@ -239,6 +228,10 @@ struct AskCardSwiftUI: View {
     let onSelect: (String) -> Void
     var showTerminalHint: Bool = false
     var userMessage: String? = nil
+    /// Dismiss without answering, handing the prompt back to the terminal.
+    var onCancel: (() -> Void)? = nil
+
+    @State private var customAnswer = ""
 
     private let tealColor = Color(red: 0.0, green: 0.75, blue: 0.75)
     private let optBg = Color(red: 0.1, green: 0.3, blue: 0.32)
@@ -254,9 +247,28 @@ struct AskCardSwiftUI: View {
                     .padding(.top, 4)
             }
 
-            Text(question)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.white)
+            HStack(alignment: .top, spacing: 8) {
+                Text(question)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+
+                // Immediate cancel, the ESC equivalent. The reply box below
+                // is always visible, so dismissing must not open it.
+                if let onCancel, !showTerminalHint {
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.gray)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Cancel the question — same as pressing Esc in the terminal")
+                }
+            }
 
             VStack(spacing: 6) {
                 ForEach(Array(options.enumerated()), id: \.offset) { index, option in
@@ -264,6 +276,38 @@ struct AskCardSwiftUI: View {
                         onSelect(option.label)
                     }
                 }
+
+                // Always-visible reply box: any text is sent as the answer,
+                // an empty send cancels. Replaces Claude's "Type something"
+                // row, which is terminal-only UI and never in the payload.
+                if !showTerminalHint {
+                    HStack(spacing: 6) {
+                        TextField("Message — send empty to cancel", text: $customAnswer)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.white.opacity(0.08))
+                            )
+                            .onSubmit { submitCustomAnswer() }
+
+                        Button(action: submitCustomAnswer) {
+                            Text("Send")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(tealColor.opacity(0.35))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
             }
 
             if showTerminalHint {
@@ -274,6 +318,16 @@ struct AskCardSwiftUI: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
+    }
+
+    private func submitCustomAnswer() {
+        let trimmed = customAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            onCancel?()
+        } else {
+            customAnswer = ""
+            onSelect(trimmed)
+        }
     }
 }
 

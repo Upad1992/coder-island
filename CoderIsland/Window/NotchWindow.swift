@@ -839,6 +839,26 @@ class NotchWindowViewModel: ObservableObject {
         onStateChange?(isExpanded)
     }
 
+    /// Dismiss the question here without answering. Claude takes it back
+    /// and shows its own terminal prompt.
+    func cancelAsk(_ id: String) {
+        let sessionId = pendingAsks.first(where: { $0.id == id })?.sessionId
+        withAnimation(Self.expandAnimation) {
+            pendingAsks.removeAll { $0.id == id }
+        }
+        HookServer.shared.cancelAsk(requestId: id)
+
+        // The JSONL still describes the session as waiting for an answer.
+        // Drop that too, otherwise the card immediately reappears in its
+        // degraded "Waiting for answer" form and looks like nothing happened.
+        if let sid = sessionId, let agentManager = agentManager,
+           let idx = agentManager.sessions.firstIndex(where: { $0.id == sid }) {
+            agentManager.sessions[idx].askQuestion = nil
+            agentManager.sessions[idx].askOptions = nil
+        }
+        onStateChange?(isExpanded)
+    }
+
     weak var agentManager: AgentManager?
 }
 
