@@ -304,8 +304,12 @@ class HookInstaller {
         ]
 
         if let data = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: settingsPath)
-            debugLog("[HookInstaller] Hooks registered in settings.json")
+            do {
+                try SettingsFileStore.writeValidatedJSON(data, to: settingsPath)
+                debugLog("[HookInstaller] Hooks registered in settings.json")
+            } catch {
+                debugLog("[HookInstaller] settings.json write failed: \(error)")
+            }
         }
     }
 
@@ -348,8 +352,12 @@ class HookInstaller {
         }
 
         if let writeData = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]) {
-            try? writeData.write(to: settingsPath)
-            debugLog("[HookInstaller] Hooks removed from settings.json")
+            do {
+                try SettingsFileStore.writeValidatedJSON(writeData, to: settingsPath)
+                debugLog("[HookInstaller] Hooks removed from settings.json")
+            } catch {
+                debugLog("[HookInstaller] settings.json write failed: \(error)")
+            }
         }
 
         unregisterFromCodexSettings()
@@ -402,8 +410,12 @@ class HookInstaller {
         root["hooks"] = hooks
 
         if let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: hooksPath)
-            debugLog("[HookInstaller] Codex hooks registered in \(hooksPath.path)")
+            do {
+                try SettingsFileStore.writeValidatedJSON(data, to: hooksPath)
+                debugLog("[HookInstaller] Codex hooks registered in \(hooksPath.path)")
+            } catch {
+                debugLog("[HookInstaller] Codex hooks write failed: \(error)")
+            }
         }
     }
 
@@ -429,8 +441,12 @@ class HookInstaller {
         }
 
         if let writeData = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) {
-            try? writeData.write(to: hooksPath)
-            debugLog("[HookInstaller] Codex hooks removed from \(hooksPath.path)")
+            do {
+                try SettingsFileStore.writeValidatedJSON(writeData, to: hooksPath)
+                debugLog("[HookInstaller] Codex hooks removed from \(hooksPath.path)")
+            } catch {
+                debugLog("[HookInstaller] Codex hooks write failed: \(error)")
+            }
         }
     }
 

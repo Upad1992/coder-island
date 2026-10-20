@@ -550,8 +550,65 @@ enum ParserTests {
                     now: now,
                     ttl: 120
                 ).isEmpty
+            },
+            LogicTestCase(
+                "Settings write backs up the previous contents",
+                note: "a broken write must always be recoverable"
+            ) {
+                withTempSettingsFile { url in
+                    let v1 = Data(#"{"a":1}"#.utf8)
+                    let v2 = Data(#"{"a":2}"#.utf8)
+                    try? SettingsFileStore.writeValidatedJSON(v1, to: url)
+                    try? SettingsFileStore.writeValidatedJSON(v2, to: url)
+                    let backups = SettingsFileStore.backupURLs(for: url)
+                    guard backups.count == 1,
+                          let saved = try? Data(contentsOf: backups[0]) else { return false }
+                    return saved == v1
+                }
+            },
+            LogicTestCase(
+                "Settings write rolls back invalid JSON",
+                note: "settings.json must survive a truncated or corrupt write"
+            ) {
+                withTempSettingsFile { url in
+                    let good = Data(#"{"a":1}"#.utf8)
+                    try? SettingsFileStore.writeValidatedJSON(good, to: url)
+
+                    var didThrow = false
+                    do {
+                        try SettingsFileStore.writeValidatedJSON(Data("{oops".utf8), to: url)
+                    } catch {
+                        didThrow = true
+                    }
+
+                    let onDisk = try? Data(contentsOf: url)
+                    return didThrow && onDisk == good
+                }
+            },
+            LogicTestCase(
+                "Settings write skips unchanged contents",
+                note: "launch-time reinstall must not churn a backup every run"
+            ) {
+                withTempSettingsFile { url in
+                    let body = Data(#"{"a":1}"#.utf8)
+                    try? SettingsFileStore.writeValidatedJSON(body, to: url)
+                    let wroteAgain = try? SettingsFileStore.writeValidatedJSON(body, to: url)
+                    return wroteAgain == false && SettingsFileStore.backupURLs(for: url).isEmpty
+                }
             }
         ]
+    }
+
+    /// Runs `body` against a throwaway settings file so the write-protection
+    /// tests never touch the user's real configuration.
+    private static func withTempSettingsFile(_ body: (URL) -> Bool) -> Bool {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ci-settings-\(UUID().uuidString)")
+        guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else {
+            return false
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        return body(dir.appendingPathComponent("settings.json"))
     }
 
     // MARK: - Runner

@@ -44,6 +44,7 @@
 		A10000250000000000000001 /* SoundPacks in Resources */ = {isa = PBXBuildFile; fileRef = A20000250000000000000002; };
 		A10000260000000000000001 /* SoundCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000002; };
 		A10000270000000000000001 /* PixelEffectOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000270000000000000002; };
+		A10000280000000000000001 /* SettingsFileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000280000000000000001; };
 		B10000010000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001; };
 		B10000020000000000000001 /* coder-island-hook in Copy Helpers */ = {isa = PBXBuildFile; fileRef = B20000020000000000000001; };
 /* End PBXBuildFile section */
@@ -89,6 +90,7 @@
 		A20000250000000000000002 /* SoundPacks */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SoundPacks; path = Resources/SoundPacks; sourceTree = "<group>"; };
 		A20000260000000000000002 /* SoundCategory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundCategory.swift; sourceTree = "<group>"; };
 		A20000270000000000000002 /* PixelEffectOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelEffectOverlay.swift; sourceTree = "<group>"; };
+		A20000280000000000000001 /* SettingsFileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFileStore.swift; sourceTree = "<group>"; };
 		B20000010000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		B20000020000000000000001 /* coder-island-hook */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "coder-island-hook"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -246,6 +248,7 @@
 				A200000F0000000000000002 /* HookServer.swift */,
 				A20000200000000000000001 /* HookServerSocket.swift */,
 				A20000100000000000000002 /* HookInstaller.swift */,
+				A20000280000000000000001 /* SettingsFileStore.swift */,
 			);
 			path = HookServer;
 			sourceTree = "<group>";
@@ -399,6 +402,7 @@
 				A100000F0000000000000001 /* HookServer.swift in Sources */,
 				A10000200000000000000001 /* HookServerSocket.swift in Sources */,
 				A10000100000000000000001 /* HookInstaller.swift in Sources */,
+				A10000280000000000000001 /* SettingsFileStore.swift in Sources */,
 				A10000110000000000000001 /* PermissionView.swift in Sources */,
 				A10000210000000000000001 /* SoundPackManifest.swift in Sources */,
 				A10000220000000000000001 /* SoundPack.swift in Sources */,
