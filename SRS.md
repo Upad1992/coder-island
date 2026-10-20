@@ -560,9 +560,9 @@
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 1.1 | **超时做成设置项**：TTL 30~300s 滑块（默认 120s），清扫周期改为 10s | HookServer.swift + SettingsView.swift | 设置界面可调，生效 | **加测试**：TTL 超时触发回包、正常处理不触发超时 |
-| 1.2 | **settings.json 写入保护**：写入前备份 → 写入后 `JSONSerialization` 校验 → 失败回滚 | HookInstaller.swift | 故意写坏能回滚，备份文件存在 | **加测试**：备份成功、校验通过、校验失败回滚三个分支 |
-| 1.3 | **去掉 tty 缓存**：删除 `cachedTTYPath`，每次跳转现查 `ps -o tty` | AgentStatus.swift | 关 tab 开新 tab 不跳错 | **加测试**：tty 匹配命中、tty 复用、匹配失败降级 |
+| 1.1 | ✅ **超时做成设置项**：TTL 30~300s 滑块（默认 120s），清扫周期改为 10s | HookServer.swift + SettingsView.swift | 设置界面可调，生效 | **加测试**：TTL 超时触发回包、正常处理不触发超时 |
+| 1.2 | ✅ **settings.json 写入保护**：写入前备份 → 写入后 `JSONSerialization` 校验 → 失败回滚 | HookInstaller.swift | 故意写坏能回滚，备份文件存在 | **加测试**：备份成功、校验通过、校验失败回滚三个分支 |
+| 1.3 | ✅ **去掉 tty 缓存**：删除 `cachedTTYPath`，每次跳转现查 `ps -o tty` | AgentStatus.swift | 关 tab 开新 tab 不跳错 | **加测试**：tty 匹配命中、tty 复用、匹配失败降级 |
 
 ### 阶段 2：CodeBuddy CLI 适配（P0）
 
@@ -608,6 +608,7 @@
 | 7.1 | 调研 CodeArts CLI 的 hook/通知机制 | — | 调研报告 |
 | 7.2 | 按需适配（弹卡 + 跳转） | — | 同 CodeBuddy |
 | 7.3 | 评估卡片是否支持 Claude 的「Yes, and switch to auto mode」选项 | PermissionView.swift + HookServer.swift | 先确认 hook 能否回传权限模式变更；不能则明确记录为不支持 |
+| 7.4 | 让 Claude 的 hook 脚本上报父进程 pid（`$PPID` 即 agent 进程），会话身份改由 pid 绑定 | HookInstaller.swift + HookServer.swift + AgentManager.swift | 同目录多 agent 且其中一个执行 `/clear` 后，卡片仍能正确落到对应会话；不再依赖「取最新 jsonl」猜测 |
 
 ---
 
