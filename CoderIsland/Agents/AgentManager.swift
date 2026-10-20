@@ -317,6 +317,10 @@ class AgentManager: ObservableObject {
                         if s.taskName != session.taskName { s.taskName = session.taskName }
                         if s.subtitle != session.subtitle { s.subtitle = session.subtitle }
                         if s.terminalApp != session.terminalApp { s.terminalApp = session.terminalApp }
+                        // Same conversation, new process (resume, /clear,
+                        // restart) — keep the pid in sync or every tty lookup
+                        // afterwards points at a dead or recycled process.
+                        s.refreshPID(session.pid)
                         // Clear ask when no longer waiting (e.g. interrupted)
                         let newAskQ: String? = session.status == .waiting ? session.askQuestion : nil
                         let newAskO: [(label: String, description: String)]? = session.status == .waiting ? session.askOptions : nil
@@ -523,6 +527,23 @@ class AgentManager: ObservableObject {
         if let files = try? FileManager.default.contentsOfDirectory(
             at: sessionsDir, includingPropertiesForKeys: nil
         ) {
+            // How many live agents share each working directory. When more
+            // than one does, "newest JSONL in the project dir" no longer
+            // identifies this process — every tab would collapse onto the
+            // same conversation id, and every jump would land on whichever
+            // process happened to be newest.
+            var liveAgentsPerCWD: [String: Int] = [:]
+            for file in files where file.pathExtension == "json" {
+                guard let data = try? Data(contentsOf: file),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let pid = (json["pid"] as? NSNumber)?.intValue,
+                      let fileCWD = json["cwd"] as? String else { continue }
+                if probePIDs.contains(Int32(pid)) { continue }
+                if isProcessRunning(pid: Int32(pid)) {
+                    liveAgentsPerCWD[fileCWD, default: 0] += 1
+                }
+            }
+
             for file in files where file.pathExtension == "json" {
                 guard let data = try? Data(contentsOf: file),
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -549,7 +570,15 @@ class AgentManager: ObservableObject {
                 // (new JSONL) but the session file keeps the old ID. Find
                 // the newest JSONL in the project directory to get the
                 // active conversation ID.
-                let activeId = activeConversationId(sessionId: sessionId, cwd: cwd) ?? sessionId
+                //
+                // Only safe when this process is alone in its directory:
+                // with several agents sharing a cwd, "newest JSONL" belongs
+                // to some other process and using it would merge distinct
+                // tabs into one session.
+                let isAloneInDirectory = (liveAgentsPerCWD[cwd] ?? 1) <= 1
+                let activeId = isAloneInDirectory
+                    ? (activeConversationId(sessionId: sessionId, cwd: cwd) ?? sessionId)
+                    : sessionId
                 let state = readSessionState(sessionId: activeId)
                 let terminal = detectTerminalForProcess(pid: Int32(pid))
 

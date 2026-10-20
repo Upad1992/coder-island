@@ -98,10 +98,13 @@ class AgentSession: ObservableObject, Identifiable {
 
     let id: String
     let agentType: AgentType
-    let pid: Int32
+    /// Mutable because a conversation can survive its process: `/clear`,
+    /// `--resume` and restarts keep the session id while the pid changes.
+    /// A stale pid makes `ps -o tty` resolve a dead or recycled process,
+    /// which jumps to the wrong tab — worse than not jumping at all.
+    private(set) var pid: Int32
     let startTime: Date
     let workingDirectory: String?
-    private var cachedTTYPath: String?
 
     @Published var taskName: String
     @Published var subtitle: String?
@@ -1027,10 +1030,6 @@ class AgentSession: ObservableObject, Identifiable {
     }
 
     private func resolveTTYPath() -> String? {
-        if let cachedTTYPath {
-            return cachedTTYPath
-        }
-
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
         task.arguments = ["-p", String(pid), "-o", "tty="]
@@ -1044,20 +1043,29 @@ class AgentSession: ObservableObject, Identifiable {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             task.waitUntilExit()
 
-            guard let output = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                !output.isEmpty,
-                output != "??" else {
-                return nil
-            }
-
-            let ttyPath = output.hasPrefix("/dev/") ? output : "/dev/\(output)"
-            cachedTTYPath = ttyPath
-            return ttyPath
+            guard let output = String(data: data, encoding: .utf8) else { return nil }
+            return AgentSession.normalizedTTYPath(fromPSOutput: output)
         } catch {
             writeLog("[resolveTTYPath] Failed for pid=\(pid) error='\(error.localizedDescription)'")
             return nil
         }
+    }
+
+    /// Turns `ps -o tty=` output into an absolute device path.
+    /// Returns nil for a process without a controlling terminal.
+    /// No caching: ttys are reused by the kernel, so a cached value can
+    /// point at a tab that has since been closed and reopened.
+    static func normalizedTTYPath(fromPSOutput output: String) -> String? {
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "??" else { return nil }
+        return trimmed.hasPrefix("/dev/") ? trimmed : "/dev/\(trimmed)"
+    }
+
+    /// Refresh the pid when the same conversation reappears under a new
+    /// process, mirroring how `terminalApp` is refreshed during a merge.
+    func refreshPID(_ newPid: Int32) {
+        guard newPid != pid, newPid > 0 else { return }
+        pid = newPid
     }
 
     private func jumpToITerm2TabIfPossible() {

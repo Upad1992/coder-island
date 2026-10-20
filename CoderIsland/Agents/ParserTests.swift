@@ -618,6 +618,25 @@ enum ParserTests {
                     message: "   "
                 )
                 return json.contains("Denied in Coder Island")
+            },
+            LogicTestCase(
+                "TTY lookup normalizes bare ps output",
+                note: "ps prints 'ttys003' without the /dev prefix"
+            ) {
+                AgentSession.normalizedTTYPath(fromPSOutput: "ttys003\n") == "/dev/ttys003"
+            },
+            LogicTestCase(
+                "TTY lookup passes absolute paths through",
+                note: "some ps builds already print the full device path"
+            ) {
+                AgentSession.normalizedTTYPath(fromPSOutput: "/dev/ttys009") == "/dev/ttys009"
+            },
+            LogicTestCase(
+                "TTY lookup degrades when there is no controlling terminal",
+                note: "must return nil instead of a bogus /dev/?? path, so the jump falls back to activating the app"
+            ) {
+                AgentSession.normalizedTTYPath(fromPSOutput: "??") == nil
+                    && AgentSession.normalizedTTYPath(fromPSOutput: "   \n") == nil
             }
         ]
     }
