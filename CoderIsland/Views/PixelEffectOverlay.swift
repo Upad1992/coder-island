@@ -109,7 +109,7 @@ private struct StarBurst: View {
                 .frame(width: 8, height: 8)
                 .shadow(color: Color(red: 1.0, green: 0.93, blue: 0.5).opacity(0.85), radius: 2)
                 .offset(x: info.x, y: info.yBase - phase * 14)
-                .opacity(max(0, 1 - phase * 1.1))
+                .opacity(Double(max(CGFloat.zero, 1 - phase * 1.1)))
                 .scaleEffect(0.7 + phase * 0.5)
                 .task {
                     // Delay this star so the three arrive in a quick sequence.
