@@ -46,7 +46,7 @@ Rules:
 ## 6. Red Lines (Never Break)
 
 1. **Do not upgrade Swift language mode** (stays 5.0)
-2. **Do not touch the window layer** (`NotchWindow.swift`)
+2. **Do not touch the window layer** (`NotchWindow.swift`) — one approved exception: see `docs/adr/0001-move-permission-rule-writer-out-of-window-layer.md`
 3. **No third-party dependencies** (no SPM, no CocoaPods)
 4. **Never auto-approve permissions**
 5. **Do not introduce XCTest** — use the existing custom test pattern (`ParserTestCase`)
@@ -70,10 +70,11 @@ Do NOT test: UI views, AppleScript jump, window layer.
 | File | Purpose |
 |------|---------|
 | `SRS.md` | Full requirements + execution plan (§13 = task list). **Read this first.** |
-| `NotchBuddy/Sources/` | App source code |
-| `NotchBuddy/project.yml` | XcodeGen spec (reference only, not used for builds) |
-| `NotchBuddy/NotchBuddy.xcodeproj/` | The actual Xcode project (edit here) |
-| `BUILD.md` | Build instructions |
+| `CONTEXT.md` | Domain glossary — the canonical name for each concept (TTL vs hook timeout, jump back vs degrade). |
+| `docs/adr/` | Decisions that deviate from the obvious path, with reasons. |
+| `CoderIsland/` | App source code (`Agents/`, `HookServer/`, `Views/`, `Window/`, `Usage/`, `Audio/`) |
+| `CoderIsland.xcodeproj/` | The actual Xcode project (edit here). No `project.yml` exists. |
+| `BUILD.md` | Build instructions (self-signed cert, build, run) |
 
 ## 9. Communication Rules
 

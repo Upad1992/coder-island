@@ -29,14 +29,20 @@ extendedKeyUsage = codeSigning
 EOF
 
 # 生成证书并导入钥匙串
-openssl req -x509 -newkey rsa:2048 -keyout /tmp/ci-key.pem -out /tmp/ci-cert.pem \
+# 注意：必须用系统的 /usr/bin/openssl（LibreSSL）。若 PATH 上是 Homebrew 的
+# OpenSSL 3/4，它导出的 p12 会因加密算法不兼容而在 security import 时失败
+# （MAC verification failed / Unknown format）。
+/usr/bin/openssl req -x509 -newkey rsa:2048 -keyout /tmp/ci-key.pem -out /tmp/ci-cert.pem \
   -days 3650 -nodes -config /tmp/cert.conf
 
-openssl pkcs12 -export -out /tmp/ci.p12 -inkey /tmp/ci-key.pem -in /tmp/ci-cert.pem \
+/usr/bin/openssl pkcs12 -export -out /tmp/ci.p12 -inkey /tmp/ci-key.pem -in /tmp/ci-cert.pem \
   -passout pass:""
 
 security import /tmp/ci.p12 -k ~/Library/Keychains/login.keychain-db \
   -T /usr/bin/codesign -P ""
+
+# 标记为信任根（这一步不弹密码框，成功即可用）
+security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db /tmp/ci-cert.pem
 
 # 清理临时文件
 rm /tmp/cert.conf /tmp/ci-key.pem /tmp/ci-cert.pem /tmp/ci.p12
