@@ -82,3 +82,14 @@ Do NOT test: UI views, AppleScript jump, window layer.
 - After each task: list files changed + how to verify
 - Ask when unsure — don't guess
 - One task at a time — wait for confirmation before continuing
+
+## 10. Commit Convention
+
+Format: `<type>(<scope>): <subject in Chinese>`, followed by bullet-only body lines starting with `- `.
+
+- Subject stays 50-72 characters, imperative, no trailing period.
+- Write the message to a temp file and use `git commit -F <file>`; verify with `git log -1` (the exit code is not trustworthy here).
+- Split commits by nature (code fix vs docs) — never mix them in one commit.
+- **Committing on your own is allowed** once a logical unit is complete.
+- **Never `git push`, never tag, never merge** — those belong to the user.
+
