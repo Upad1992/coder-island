@@ -65,6 +65,24 @@ Do NOT write full test coverage. Only add targeted tests for high-risk modules:
 
 Do NOT test: UI views, AppleScript jump, window layer.
 
+## 7.1 Known Environment Traps (durable — do not re-learn these)
+
+1. **Running `--run-parser-tests` while the app is running kills the hook socket.**
+   The test run boots a *second* app instance; it rebinds `~/.coder-island/hook.sock`, and
+   when that instance exits the path is left pointing at a dead listener. The original app
+   keeps an fd but every hook then fails with `Connection refused` — silently, because the
+   hook scripts `exit 0` on failure.
+   *Symptom*: `~/Library/Logs/CoderIsland/hook-ingress.log` stops mid-stream, and even
+   `PostToolUse` events stop arriving.
+   *Recovery*: `pkill -x "Coder Island"; rm -f ~/.coder-island/hook.sock; open -a "/Applications/Coder Island.app"`.
+   *Always check the ingress log tail before concluding "the hook didn't fire".*
+
+2. **`xcodebuild … | tail` returns `tail`'s exit code**, so a failed build looks successful.
+   Redirect to a file and check for `** BUILD SUCCEEDED **`.
+
+3. **`debugLog()` goes to `os_log`, not a file** — `log show` often misses it. Write to a
+   file explicitly if you need it persisted.
+
 ## 8. Key Files
 
 | File | Purpose |
