@@ -70,6 +70,7 @@ Do NOT test: UI views, AppleScript jump, window layer.
 | File | Purpose |
 |------|---------|
 | `SRS.md` | Full requirements + execution plan (§13 = task list). **Read this first.** |
+| `HANDOFF.md` | Current position, build/verify loop, environment traps, next step. Read when resuming work. |
 | `CONTEXT.md` | Domain glossary — the canonical name for each concept (TTL vs hook timeout, jump back vs degrade). |
 | `docs/adr/` | Decisions that deviate from the obvious path, with reasons. |
 | `CoderIsland/` | App source code (`Agents/`, `HookServer/`, `Views/`, `Window/`, `Usage/`, `Audio/`) |
