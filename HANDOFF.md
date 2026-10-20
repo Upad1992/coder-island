@@ -55,7 +55,7 @@ cat ~/Library/Logs/CoderIsland/parser-tests.log    # 当前 28/28
 ## 5. 备份位置
 
 - 三份 hook 配置与官方 app：`/tmp/codebuddy-backups/<时间戳>/`
-- ⚠️ `/tmp` 重启会被清空。若官方 1.2.0 的 `.app` 还需要保留，建议先移到持久目录
+- `/tmp` 重启会清空，用户已确认**不需要保留**这份官方 app 备份（可随时重新下载）
 
 ## 6. 已知缺口（别当 bug 重报）
 
