@@ -5,10 +5,11 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`，HEAD `263ca18`，工作区干净
+- 分支 `feat/multi-agent-notch`，工作区干净
 - **阶段 0**：0.1 证书、0.2 备份、0.3 CodeBuddy 调研已完成；0.4 Trae 只做了 5 分钟事实检查（`~/.trae-cn/hooks.json` 存在且与 CodeBuddy 同构），完整调研留到 5.1
 - **阶段 1**：1.1 / 1.2 / 1.3 全部完成并**经用户真机验收**
-- 下一步：**阶段 2 CodeBuddy 适配**，从 2.2 开始（2.1 的产出就是 `docs/codebuddy-hooks.md`）
+- **阶段 2**：2.1 完成（结论见 `docs/codebuddy-hooks.md`，含 §0 对内置文档的更正）；**2.2 已实现，待真机验收**；2.4 原结论被推翻（CodeBuddy 支持原地审批）
+- 下一步：**2.2 真机验收**（见 §7），通过后做 2.3 跳转
 - 阶段 1 尚未合并 `stable`、未打 tag —— 这两步归用户
 
 ## 2. 构建与验收回路（照抄即可）
@@ -51,6 +52,9 @@ cat ~/Library/Logs/CoderIsland/parser-tests.log    # 当前 28/28
 4. 两张卡常驻输入框：空发送 = 拒绝/取消，有内容 = 原文回传
 5. 问答卡取消 = 回 `deny`（`{}` 会让 Claude 继续等，不是 ESC 语义）
 6. 跳转：删 `cachedTTYPath`；**真正的 bug 是会话身份**——`activeConversationId()` 原本把同目录下所有 agent 合并成「最新 jsonl」那一个，导致三个 tab 共用一个 pid。现改为：目录里只有一个 agent 时才启用该兜底
+7. CodeBuddy 接入：**内置 hook 文档是旧的**，`PermissionRequest` 其实存在（二进制代码证据），于是 2.4「不做审批」的结论被推翻，直接复用 Claude 那套回包
+8. CodeBuddy 会话扫描：`sessions/<pid>.json` 与 Claude 同构，**不要**去解析它的 jsonl（schema 不同：`message`/`function_call`/`reasoning`、毫秒时间戳）
+9. 扫描对 CodeBuddy **只代表「进程活着」，不代表状态**：必须跳过它的 `.idle` 占位，否则每 3 秒把 hook 刚设的 running 刷回 idle（已在 `effectiveStatus` 里短路）
 
 ## 5. 备份位置
 
@@ -66,13 +70,26 @@ cat ~/Library/Logs/CoderIsland/parser-tests.log    # 当前 28/28
 
 ## 7. 下一步（阶段 2）的确切落点
 
-**2.2 弹卡**：`HookInstaller` 新增 CodeBuddy 的安装/卸载，写 `~/.codebuddy/settings.json`。
-- 现有文件里已有三个 bark hook（`Notification` / `UserPromptSubmit` / `PreToolUse`），**必须合并而不是覆盖**，参考 Codex 那条路径的写法
-- 只挂 `Notification`（异步，不能回决策），卡片不显示允许/拒绝
-- 写入必须走 `SettingsFileStore.writeValidatedJSON`，禁止直接 `Data.write`
+**2.2 已实现的部分**（别重做）：
+- `AgentType.codebuddy` + `CodeBuddyPixelChar`（7×7，idle 色 `#9B8CFF`）
+- `AgentManager.scanCodeBuddySessions()`：读 `~/.codebuddy/sessions/<pid>.json`，只收 `kind=interactive`、跳过死 pid
+- `HookInstaller` 注册/卸载 `~/.codebuddy/settings.json`：`PermissionRequest` 单条 `matcher: ""` + `PostToolUse`/`Stop`/`UserPromptSubmit`，**不挂 `PreToolUse`**
+- 纯函数 `mergingCodeBuddyHooks` / `parseCodeBuddySession` 各带回归测试（测试总数 28 → 33）
+
+**2.2 待验的那一件事**：`PermissionRequest` 是否在真实 TUI 权限弹窗时触发。代码证据确凿（`docs/codebuddy-hooks.md` §0），但没跑过真机。
+- 验收方法：在有 hook 的环境里跑一个需要审批的工具调用，看刘海是否弹卡、点允许后工具是否真的执行
+- 若不触发：退回 `Notification` 降级方案（只弹通知卡、不做审批），改动面只在 `HookInstaller` 的事件常量
 
 **2.3 跳转**：优先 `ITERM_SESSION_ID`，兜底 hook 的 `$PPID` 的 tty。
-- 探针已确认：hook 进程的 `$PPID` 就是 agent 进程，且 `ITERM_SESSION_ID` 完整继承
-- 未确认：iTerm2 AppleScript 的 `unique id` 与 `ITERM_SESSION_ID` 的分隔符是否一致（`:` vs `-`），实现前先实测
+- 已确认：`ITERM_SESSION_ID` 形如 `w0t2p0:GUID`（**冒号**分隔）；hook 的 `$PPID` 就是 agent 进程
+- 未确认：iTerm2 AppleScript 的 `unique id` 用的是冒号还是短横线，实现前先实测
 
-**2.4**：不实现就地审批，理由已写进 `docs/codebuddy-hooks.md` §6。
+**2.4**：结论已被推翻，就地审批走 `PermissionRequest`，证据见 `docs/codebuddy-hooks.md` §0。
+
+## 8. 本次测试期间的环境改动（**待恢复**）
+
+- `~/.codebuddy/settings.json` 里三条 bark hook（`Notification` / `UserPromptSubmit` / `PreToolUse` → `notify-phone.sh`）**已按 Q5=B 临时移除**，两处备份：
+  - `/tmp/codebuddy-backups/<时间戳>/settings.json`（原始）
+  - 备份目录时间戳记录在 `/tmp/codebuddy-backups/LATEST`
+- 用户配置里现在只有本应用装的四条 hook。验收通过后需把 bark 三条**逐字恢复**（或先跑一次 app 的卸载再恢复）
+

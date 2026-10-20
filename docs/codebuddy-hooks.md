@@ -10,6 +10,33 @@ kept apart on purpose:
 Source of truth: hook docs embedded in `/opt/homebrew/Cellar/codebuddy-code/2.167.0/bin/codebuddy`
 (they correspond to `docs/hooks.md` in the CodeBuddy repo). There is no `codebuddy hooks` subcommand.
 
+## 0. Correction — the embedded doc page is stale (2026-10-20)
+
+The event table in §2 was taken from an **outdated** doc page inside the binary. The binary's
+own type declarations and call sites prove this version supports the full Claude-style event
+set, including `PermissionRequest`, which **can return an allow/deny decision**.
+
+Evidence (all from `strings`/`grep` on the 2.167.0 binary, i.e. shipped code, not prose):
+
+| Finding | Where |
+|---|---|
+| `Pl.PERMISSION_REQUEST="PermissionRequest"`, plus `PermissionDenied`, `SubagentStart`, `StopFailure`, `ConfigChange`, `InstructionsLoaded`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `Setup`, `PreModelSwitch`, `PostModelSwitch`, `MessageDisplay`, `PostToolBatch`, `WorktreeCreate/Remove` | hook event-name enum |
+| `executePermissionRequestHooks(...)` builds `{session_id, transcript_path, cwd, hook_event_name:"PermissionRequest", tool_name, tool_input, permission_suggestions?}` and returns `{decision}` | session lifecycle manager |
+| `PermissionRequestDecision = { behavior:'allow'; updatedInput?; updatedPermissions? } \| { behavior:'deny'; message?; interrupt?:true }` | type declaration — **byte-for-byte the same shape as Claude Code's** |
+| Result-key map: `PermissionRequest → 'decision'` | `hookSpecificOutput` key map |
+| Changelog inside the binary: "Hook 事件扩展（C1 批次）：新增 8 个 hook 事件 — PermissionRequest / PermissionDenied（权限审批前后可拦截）…" | embedded release notes |
+| `hasHooks(name)` reads `settingsManager.get("hooks")[name]` with no whitelist — a `PermissionRequest` key in `~/.codebuddy/settings.json` is picked up | `HookManager.getHooks` |
+| `BaseHookInput = { session_id, transcript_path, cwd, prompt_id?, permission_mode?, agent_id?, agent_type?, effort? }` | type declaration |
+| `AskUserQuestion` is the exact tool name; `notification_type` defaults to `"permission_prompt"` | tool-name enum / notification payload builder |
+
+Consequence: **§2's "Notification cannot be used for in-place approval" and §6's "No in-place
+approval" are superseded.** CodeBuddy can mirror the Claude path exactly — same hook event,
+same decision schema, same `permission_suggestions` for "allow and don't ask again".
+
+Still unconfirmed (needs a live interactive probe): whether the TUI path really dispatches
+`PermissionRequest` for every prompt (the code path is shared with REPL/SDK, so it should),
+and how a hook timeout behaves when the app is hung.
+
 ## 1. Configuration
 
 User-level config lives in `~/.codebuddy/settings.json` under the `hooks` key. Project-level
@@ -34,6 +61,8 @@ Schema is identical to Claude Code's:
 | Event | Fires when | matcher | Can return a decision |
 |---|---|---|---|
 | `PreToolUse` | before a tool runs | yes | **yes** — allow / deny / ask |
+| `PermissionRequest` | **when the permission dialog would appear** | yes (tool name) | **yes** — allow / deny (see §0) |
+| `PermissionDenied` | a tool call was denied | yes | `retry` |
 | `PostToolUse` | after a tool succeeds | yes | no (can replace output) |
 | `Notification` | permission request, or 60s of no input | partial | **no** — display only |
 | `UserPromptSubmit` | user submits a prompt | no | yes (can block the prompt) |
@@ -44,9 +73,10 @@ Schema is identical to Claude Code's:
 | `SessionStart` | session created or resumed | yes | no |
 | `SessionEnd` | session ends | yes | no |
 
-Consequence that matters here: **`Notification` cannot be used for in-place approval.** It carries no
-decision channel. The only event that can approve/deny a tool call is `PreToolUse`, which runs on
-*every* tool call whether or not a prompt would have appeared.
+Consequence that matters here: **`Notification` cannot be used for in-place approval** — it carries
+no decision channel. But `PermissionRequest` can, and it fires exactly when a prompt would appear
+(see §0). `PreToolUse` also fires on *every* tool call whether or not a prompt would have appeared,
+so it is the wrong event for approval cards — `PermissionRequest` is the right one.
 
 ## 3. Decision output (`PreToolUse`)
 
@@ -98,12 +128,13 @@ real interactive session.
 
 ## 6. What this means for Coder Island
 
-- **Notification card**: trigger from `Notification`. Card is notification-only for this platform —
-  no allow/deny buttons, only "jump back".
+- **Permission card**: trigger from `PermissionRequest`, return the Claude-style
+  `hookSpecificOutput.decision` object verbatim — the schema is identical, so
+  `HookServer.buildPermissionHookOutput` needs no changes.
 - **Jump back**: prefer `ITERM_SESSION_ID` (tab identity, immune to tty reuse), fall back to the
   `$PPID` tty. The hook must pass whichever it resolves into the local socket payload.
-- **No in-place approval**: rejected because `PreToolUse` runs on every tool call and there is no
-  event that fires only when a prompt is about to appear.
+- **In-place approval is possible** (§0). `PreToolUse` remains a bad approval trigger because it
+  fires for calls that would never prompt; `PermissionRequest` does not have that problem.
 
 ## 7. Unconfirmed
 
@@ -111,3 +142,20 @@ real interactive session.
 - Exact `notification_type` values for a real permission prompt in an interactive session.
 - Whether iTerm2's AppleScript `unique id of session` uses the same separator as `ITERM_SESSION_ID`
   (`w0t2p0:GUID` vs `w0t2p0-GUID`) — verify before relying on session-id matching.
+
+## 8. Measured on a real TUI session (2026-10-20, after install)
+
+Hooks installed into `~/.codebuddy/settings.json` (`PermissionRequest` with an empty matcher,
+plus `PostToolUse` / `Stop` / `UserPromptSubmit`, no `PreToolUse`). Observations:
+
+| Observation | How it was seen |
+|---|---|
+| `PostToolUse` fires in a normal interactive session and reaches the app | `status-trace.log`: `[hook_event] agent=codebuddy ... reason=hook=PostToolUse` |
+| `session_id` in the payload matches the `sessionId` in `sessions/<pid>.json` | same trace line resolves to the scanned session, id-for-id |
+| Session discovery works with several CodeBuddy processes open at once | 3 concurrent sessions, one `<pid>.json` each, all listed with their own cwd |
+| `ITERM_SESSION_ID` format is `w0t2p0:GUID` (colon separator) | probe hook env dump |
+| `PermissionRequest` does **not** fire headless | `codebuddy -p` without `-y` replies "非交互模式下没有权限弹窗可用" and no hook runs |
+
+Still open: `PermissionRequest` in a real interactive permission prompt. The event is dispatched
+by the same permission pipeline the TUI uses, but that is inference until someone triggers a
+prompt with the card visible.
