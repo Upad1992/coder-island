@@ -595,6 +595,29 @@ enum ParserTests {
                     let wroteAgain = try? SettingsFileStore.writeValidatedJSON(body, to: url)
                     return wroteAgain == false && SettingsFileStore.backupURLs(for: url).isEmpty
                 }
+            },
+            LogicTestCase(
+                "Deny reason is forwarded as the hook message",
+                note: "the card promises 'tell Claude what to do differently', so the text must reach the CLI"
+            ) {
+                let json = HookServer.buildPermissionHookOutput(
+                    decision: .deny,
+                    suggestion: nil,
+                    message: "use pnpm dlx instead"
+                )
+                return json.contains("use pnpm dlx instead")
+                    && json.contains("\"behavior\":\"deny\"")
+            },
+            LogicTestCase(
+                "Empty deny reason falls back to a fixed message",
+                note: "Claude must always receive a non-empty reason"
+            ) {
+                let json = HookServer.buildPermissionHookOutput(
+                    decision: .deny,
+                    suggestion: nil,
+                    message: "   "
+                )
+                return json.contains("Denied in Coder Island")
             }
         ]
     }

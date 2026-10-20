@@ -231,12 +231,17 @@ class HookServer {
     /// The body sent back is the *final* hook JSON that the shell script will
     /// echo verbatim to Claude Code — it must conform to Claude's
     /// `hookSpecificOutput.decision` schema for `PermissionRequest`.
-    func respondToPermission(requestId: String, decision: PermissionDecisionKind) {
+    func respondToPermission(
+        requestId: String,
+        decision: PermissionDecisionKind,
+        message: String = ""
+    ) {
         queue.async {
             guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
             let body = HookServer.buildPermissionHookOutput(
                 decision: decision,
-                suggestion: pending.allowSuggestion
+                suggestion: pending.allowSuggestion,
+                message: message
             )
             pending.reply(Data(body.utf8))
         }
@@ -255,7 +260,8 @@ class HookServer {
     ///   (deny)  decision.message?: string
     static func buildPermissionHookOutput(
         decision: PermissionDecisionKind,
-        suggestion: PermissionSuggestion?
+        suggestion: PermissionSuggestion?,
+        message: String = ""
     ) -> String {
         var decisionObj: [String: Any] = [:]
         switch decision {
@@ -278,7 +284,8 @@ class HookServer {
             }
         case .deny:
             decisionObj["behavior"] = "deny"
-            decisionObj["message"] = "Denied in Coder Island"
+            let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            decisionObj["message"] = text.isEmpty ? "Denied in Coder Island" : text
         }
 
         let output: [String: Any] = [

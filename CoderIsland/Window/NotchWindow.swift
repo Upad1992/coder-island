@@ -799,11 +799,15 @@ class NotchWindowViewModel: ObservableObject {
         respondPermissionDeferred(id: id, decision: .allowAlways)
     }
 
-    func denyPermission(_ id: String) {
-        respondPermissionDeferred(id: id, decision: .deny)
+    func denyPermission(_ id: String, message: String = "") {
+        respondPermissionDeferred(id: id, decision: .deny, message: message)
     }
 
-    private func respondPermissionDeferred(id: String, decision: PermissionDecisionKind) {
+    private func respondPermissionDeferred(
+        id: String,
+        decision: PermissionDecisionKind,
+        message: String = ""
+    ) {
         // Defer to the next run loop tick to avoid SwiftUI reentrancy:
         // the click handler must return before we mutate @Published state
         // and trigger a window resize (which measures the view tree).
@@ -812,7 +816,7 @@ class NotchWindowViewModel: ObservableObject {
             withAnimation(Self.expandAnimation) {
                 self.pendingPermissions.removeAll { $0.id == id }
             }
-            HookServer.shared.respondToPermission(requestId: id, decision: decision)
+            HookServer.shared.respondToPermission(requestId: id, decision: decision, message: message)
             self.onStateChange?(self.isExpanded)
         }
     }
@@ -838,42 +842,3 @@ class NotchWindowViewModel: ObservableObject {
     weak var agentManager: AgentManager?
 }
 
-/// Writes permission allow-rules into Claude Code's settings files so that
-/// "Yes, and don't ask again for ..." persists across future requests.
-enum PermissionRuleWriter {
-    /// Append the given rule strings to `permissions.allow` in the project-local
-    /// settings file (`<cwd>/.claude/settings.local.json`). Falls back to the
-    /// user-level `~/.claude/settings.json` if cwd is empty.
-    static func addAllowRules(_ rules: [String], cwd: String) {
-        guard !rules.isEmpty else { return }
-
-        let target: URL
-        if !cwd.isEmpty {
-            let dir = URL(fileURLWithPath: cwd).appendingPathComponent(".claude", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            target = dir.appendingPathComponent("settings.local.json")
-        } else {
-            target = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".claude/settings.json")
-        }
-
-        var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: target),
-           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            settings = existing
-        }
-
-        var permissions = settings["permissions"] as? [String: Any] ?? [:]
-        var allow = permissions["allow"] as? [String] ?? []
-        for rule in rules where !allow.contains(rule) {
-            allow.append(rule)
-        }
-        permissions["allow"] = allow
-        settings["permissions"] = permissions
-
-        if let out = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]) {
-            try? out.write(to: target)
-            debugLog("[PermissionRuleWriter] Added \(rules) to \(target.path)")
-        }
-    }
-}

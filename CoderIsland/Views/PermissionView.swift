@@ -6,7 +6,11 @@ struct PermissionBannerView: View {
     let request: PermissionRequest
     let onAllow: () -> Void
     let onAllowAlways: () -> Void
-    let onDeny: () -> Void
+    /// Receives the optional "what to do instead" text. Empty means a plain deny.
+    let onDeny: (String) -> Void
+
+    @State private var isEnteringDenyReason = false
+    @State private var denyReason = ""
 
     private let orangeColor = Color.orange
     private let optBg = Color(red: 0.32, green: 0.22, blue: 0.08)
@@ -77,13 +81,57 @@ struct PermissionBannerView: View {
                     label: "No, and tell Claude what to do differently",
                     tint: Color.red.opacity(0.75),
                     bg: Color(red: 0.32, green: 0.1, blue: 0.1),
-                    action: onDeny
+                    action: { isEnteringDenyReason = true }
                 )
+
+                // Claude Code asks for a replacement instruction here rather
+                // than just rejecting. Leaving it empty still denies.
+                if isEnteringDenyReason {
+                    HStack(spacing: 6) {
+                        TextField("Tell Claude what to do instead…", text: $denyReason)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.white.opacity(0.08))
+                            )
+                            .onSubmit { submitDeny() }
+
+                        Button(action: submitDeny) {
+                            Text("Send")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(Color.red.opacity(0.35))
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: { isEnteringDenyReason = false }) {
+                            Text("Cancel")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(.gray)
+                                .padding(.horizontal, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func submitDeny() {
+        let trimmed = denyReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEnteringDenyReason = false
+        onDeny(trimmed)
     }
 
     private func questionTitle(toolName: String) -> String {
@@ -264,7 +312,8 @@ struct SwiftUIOptionRow: View {
                         Text(desc)
                             .font(.system(size: 11))
                             .foregroundColor(.gray)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 

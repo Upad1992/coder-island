@@ -323,7 +323,7 @@ struct IslandView: View {
             request: req,
             onAllow: { viewModel.allowPermission(req.id) },
             onAllowAlways: { viewModel.allowPermissionAlways(req.id) },
-            onDeny: { viewModel.denyPermission(req.id) }
+            onDeny: { message in viewModel.denyPermission(req.id, message: message) }
         )
     }
 
@@ -842,7 +842,7 @@ struct ExpandedSizingView: View {
                     request: req,
                     onAllow: { },
                     onAllowAlways: { },
-                    onDeny: { }
+                    onDeny: { _ in }
                 )
             }
             if sessions.isEmpty && pendingPermissionsCount == 0 && pendingAsksCount == 0 {
@@ -910,7 +910,7 @@ struct SessionCard: View {
                     request: perm,
                     onAllow: { viewModel.allowPermission(perm.id) },
                     onAllowAlways: { viewModel.allowPermissionAlways(perm.id) },
-                    onDeny: { viewModel.denyPermission(perm.id) }
+                    onDeny: { message in viewModel.denyPermission(perm.id, message: message) }
                 )
             } else if let hookAsk = viewModel.pendingAsks.first(where: { $0.sessionId == session.id }) {
                 AskCardSwiftUI(
