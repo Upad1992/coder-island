@@ -530,6 +530,26 @@ enum ParserTests {
                     now: now,
                     monitorStartedAt: now.addingTimeInterval(-2)
                 )
+            },
+            LogicTestCase(
+                "Pending request older than the TTL is swept",
+                note: "the sweeper must release the connection or the agent waits forever"
+            ) {
+                HookServer.expiredRequestIDs(
+                    createdAt: ["stale": now.addingTimeInterval(-130)],
+                    now: now,
+                    ttl: 120
+                ) == ["stale"]
+            },
+            LogicTestCase(
+                "Pending request inside the TTL is left alone",
+                note: "no false expiry while the user is still deciding"
+            ) {
+                HookServer.expiredRequestIDs(
+                    createdAt: ["fresh": now.addingTimeInterval(-10)],
+                    now: now,
+                    ttl: 120
+                ).isEmpty
             }
         ]
     }

@@ -12,6 +12,8 @@ struct SettingsView: View {
     @AppStorage("soundTaskDoneEnabled") private var soundTaskDoneEnabled = true
     @AppStorage("soundAppStartedEnabled") private var soundAppStartedEnabled = true
     @AppStorage("askHooksEnabled") private var askHooksEnabled = false
+    @AppStorage(HookServer.pendingRequestTTLDefaultsKey)
+    private var pendingRequestTTL: Double = HookServer.defaultPendingRequestTTL
     @AppStorage("launchAtLogin") private var launchAtLogin = false
     @AppStorage("smartSuppression") private var smartSuppression = true
     @AppStorage("showUsageLimits") private var showUsageLimits = true
@@ -246,6 +248,25 @@ struct SettingsView: View {
                             HookInstaller.shared.uninstall()
                         }
                     }
+            }
+            rowDivider
+            settingsRow(
+                title: "Request timeout",
+                subtitle: "How long a pending request waits before it is dismissed and handed back to the agent"
+            ) {
+                HStack(spacing: 10) {
+                    Slider(
+                        value: $pendingRequestTTL,
+                        in: HookServer.pendingRequestTTLRange,
+                        step: 10
+                    )
+                    .frame(width: 150)
+                    .controlSize(.small)
+                    Text("\(Int(pendingRequestTTL))s")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.6))
+                        .frame(width: 40, alignment: .trailing)
+                }
             }
         }
 

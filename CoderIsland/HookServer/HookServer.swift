@@ -18,6 +18,13 @@ class HookServer {
     var onPermissionRequest: ((PermissionRequest) -> Void)?
     var onAskQuestion: ((AskRequest) -> Void)?
 
+    /// Invoked when a pending request is dropped by the expiry sweeper.
+    /// Without this the connection is closed but the banner stays on
+    /// screen, and every button on it is a no-op because the entry is
+    /// already gone. Wired to the same dismissal used when the CLI
+    /// resolves a prompt out-of-band.
+    var onRequestExpired: ((_ sessionId: String) -> Void)?
+
     /// Invoked when a non-interactive Claude Code event hook fires
     /// (PreToolUse / PostToolUse / PostToolUseFailure / Stop / StopFailure /
     /// UserPromptSubmit). Wired to AgentManager.applyHookEvent by AppDelegate.
@@ -125,7 +132,8 @@ class HookServer {
                 type: .permission,
                 allowSuggestion: allowSuggestion,
                 originalToolInput: nil,
-                createdAt: Date()
+                createdAt: Date(),
+                sessionId: sessionId
             )
 
             DispatchQueue.main.async {
@@ -170,7 +178,8 @@ class HookServer {
                 type: .ask,
                 allowSuggestion: nil,
                 originalToolInput: toolInput,
-                createdAt: Date()
+                createdAt: Date(),
+                sessionId: sessionId
             )
             debugLog("[HookServer] Ask request created: id=\(requestId) q=\(question) opts=\(options.count)")
 
@@ -353,22 +362,52 @@ class HookServer {
 
     // MARK: - Expiry sweeper
 
-    /// Maximum time a permission/ask request may sit waiting for a UI
-    /// response before we drop it and free its connection. Five minutes
-    /// is well past any reasonable interactive response window; the
-    /// only requests that hit this are leaks (Claude session died,
-    /// banner dismissed without interaction, fixture left over from a
-    /// crashed test, etc.).
-    private static let pendingRequestTTL: TimeInterval = 300
+    /// Default time a permission/ask request may sit waiting for a UI
+    /// response before we drop it and free its connection. The real
+    /// value is user-configurable (see `resolvedPendingRequestTTL`);
+    /// anything past a couple of minutes feels like a hang, so the
+    /// default is deliberately short.
+    static let defaultPendingRequestTTL: TimeInterval = 120
+
+    /// Allowed range for the user-facing timeout preference.
+    static let pendingRequestTTLRange: ClosedRange<TimeInterval> = 30...300
+
+    /// UserDefaults key backing the timeout preference.
+    static let pendingRequestTTLDefaultsKey = "pendingRequestTTLSeconds"
+
+    /// Reads the user preference, falling back to the default and
+    /// clamping into the supported range so a hand-edited plist or a
+    /// stale value can never disable the safety net.
+    static func resolvedPendingRequestTTL(_ defaults: UserDefaults = .standard) -> TimeInterval {
+        let stored = defaults.double(forKey: pendingRequestTTLDefaultsKey)
+        let value = stored > 0 ? stored : defaultPendingRequestTTL
+        return min(max(value, pendingRequestTTLRange.lowerBound), pendingRequestTTLRange.upperBound)
+    }
+
+    /// Pure decision used by the sweeper: which request ids are older
+    /// than `ttl` as of `now`. Extracted from the timer so it can be
+    /// tested without waiting or touching real connections.
+    static func expiredRequestIDs(
+        createdAt: [String: Date],
+        now: Date,
+        ttl: TimeInterval
+    ) -> [String] {
+        let cutoff = now.addingTimeInterval(-ttl)
+        return createdAt
+            .filter { $0.value < cutoff }
+            .map(\.key)
+            .sorted()
+    }
 
     private var sweepTimer: DispatchSourceTimer?
 
     private func startExpirySweeper() {
         guard sweepTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        // Run once a minute — sweep is O(n) over a dict that will
-        // typically hold 0–2 entries, so cost is negligible.
-        timer.schedule(deadline: .now() + 60, repeating: 60)
+        // Sweep every 10s so the user-visible timeout lands close to
+        // the configured value instead of up to a minute late. The
+        // sweep is O(n) over a dict that typically holds 0–2 entries.
+        timer.schedule(deadline: .now() + 10, repeating: 10)
         timer.setEventHandler { [weak self] in
             self?.sweepExpiredRequests()
         }
@@ -377,16 +416,21 @@ class HookServer {
     }
 
     private func sweepExpiredRequests() {
-        let cutoff = Date().addingTimeInterval(-HookServer.pendingRequestTTL)
-        let expired = pendingRequests.filter { $0.value.createdAt < cutoff }
-        guard !expired.isEmpty else { return }
-        for (id, pending) in expired {
+        let ttl = HookServer.resolvedPendingRequestTTL()
+        let createdAt = pendingRequests.mapValues { $0.createdAt }
+        let expiredIDs = HookServer.expiredRequestIDs(createdAt: createdAt, now: Date(), ttl: ttl)
+        guard !expiredIDs.isEmpty else { return }
+        for id in expiredIDs {
+            guard let pending = pendingRequests.removeValue(forKey: id) else { continue }
             // Best-effort: respond with an empty hook output so Claude
             // Code unblocks (it falls back to its default permission /
             // terminal-ask flow). Then drop the entry.
             pending.reply(Data("{}".utf8))
-            pendingRequests.removeValue(forKey: id)
-            debugLog("[HookServer] Swept expired pending request id=\(id) age>\(Int(HookServer.pendingRequestTTL))s")
+            let sessionId = pending.sessionId
+            DispatchQueue.main.async { [weak self] in
+                self?.onRequestExpired?(sessionId)
+            }
+            debugLog("[HookServer] Swept expired pending request id=\(id) age>\(Int(ttl))s")
         }
     }
 
@@ -565,6 +609,9 @@ private struct PendingRequest {
     /// stale entries (e.g. Claude Code session died before responding,
     /// user dismissed banner without interacting, test fixture leaked).
     let createdAt: Date
+    /// Owning session, so the sweeper can take the matching banner off
+    /// screen after the connection is released.
+    let sessionId: String
 }
 
 private enum RequestType {

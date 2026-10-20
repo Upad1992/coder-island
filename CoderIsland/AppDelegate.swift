@@ -16,6 +16,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.register(defaults: [
             "smartSuppression": true,
             "showUsageLimits": true,
+            HookServer.pendingRequestTTLDefaultsKey: HookServer.defaultPendingRequestTTL,
         ])
 
         // Optional test hooks: run parser regression tests and log to
@@ -107,6 +108,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         server.onAskQuestion = { [weak self] request in
             self?.islandWindow?.viewModel.addAsk(request)
+        }
+
+        // The sweeper drops stale requests on its own; take the banner
+        // down too, otherwise it stays clickable while every button is
+        // already a no-op.
+        server.onRequestExpired = { [weak self] sessionId in
+            self?.islandWindow?.viewModel.dismissPendingsForResolvedSession(sessionId: sessionId)
         }
 
         server.onLifecycleEvent = { [weak self] eventName, sessionId, agentId, toolName, toolInput, errorMessage in
