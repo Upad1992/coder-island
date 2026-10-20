@@ -24,6 +24,7 @@ class AgentManager: ObservableObject {
     private let monitorStartedAt = Date()
     private let claudeDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
     private let codexDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+    private let codebuddyDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codebuddy")
     private let traceLogURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/CoderIsland", isDirectory: true)
         .appendingPathComponent("status-trace.log")
@@ -207,6 +208,10 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: codexSessions)
             activeIds.formUnion(codexSessions.map { $0.id })
 
+            let codeBuddySessions = self.scanCodeBuddySessions()
+            activeSessions.append(contentsOf: codeBuddySessions)
+            activeIds.formUnion(codeBuddySessions.map { $0.id })
+
             DispatchQueue.main.async {
                 for session in activeSessions {
                     session.completionMarker = self.stableCompletionMarker(for: session)
@@ -259,6 +264,14 @@ class AgentManager: ObservableObject {
                         }()
 
                         let effectiveStatus: AgentStatus = {
+                            // CodeBuddy has no transcript parser, so the scan
+                            // knows nothing beyond "this pid is alive". Its
+                            // placeholder `.idle` must never overwrite a status
+                            // a hook just derived — hooks are the only source
+                            // of truth for this platform.
+                            if session.agentType == .codebuddy {
+                                return self.sessions[idx].status
+                            }
                             if session.status.isRecentlyFinished,
                                incomingCompletionMarker != nil,
                                self.sessions[idx].acknowledgedCompletionMarker == incomingCompletionMarker {
@@ -315,7 +328,9 @@ class AgentManager: ObservableObject {
                         let s = self.sessions[idx]
                         if s.status != effectiveStatus { s.status = effectiveStatus }
                         if s.taskName != session.taskName { s.taskName = session.taskName }
-                        if s.subtitle != session.subtitle { s.subtitle = session.subtitle }
+                        if session.agentType != .codebuddy, s.subtitle != session.subtitle {
+                            s.subtitle = session.subtitle
+                        }
                         if s.terminalApp != session.terminalApp { s.terminalApp = session.terminalApp }
                         // Same conversation, new process (resume, /clear,
                         // restart) — keep the pid in sync or every tty lookup
@@ -1211,6 +1226,66 @@ class AgentManager: ObservableObject {
         }
     }
 
+    // MARK: - CodeBuddy
+
+    /// CodeBuddy keeps one session file per live process at
+    /// `~/.codebuddy/sessions/<pid>.json` — the same shape and layout as
+    /// Claude Code's, including `pid`, `sessionId` and `cwd`. On `/clear`
+    /// the file is rewritten in place: same pid, new session id. Re-reading
+    /// it every scan therefore self-heals without any "newest transcript"
+    /// guessing, and two CodeBuddy processes in the same directory stay two
+    /// distinct sessions.
+    ///
+    /// There is no transcript parser for CodeBuddy: its jsonl uses a
+    /// different schema (`message`/`function_call`/`reasoning`, ms epoch)
+    /// and status comes from hooks anyway. A newly discovered session is
+    /// `.idle` until its first hook event — defaulting to `.running` would
+    /// leave a permanently spinning row for a session that is merely open.
+    private func scanCodeBuddySessions() -> [AgentSession] {
+        let sessionsDir = codebuddyDir.appendingPathComponent("sessions")
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: sessionsDir, includingPropertiesForKeys: nil
+        ) else { return [] }
+
+        var sessions: [AgentSession] = []
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file),
+                  let record = AgentManager.parseCodeBuddySession(data),
+                  isProcessRunning(pid: record.pid) else { continue }
+
+            sessions.append(AgentSession(
+                id: record.sessionId,
+                agentType: .codebuddy,
+                pid: record.pid,
+                taskName: record.cwd.components(separatedBy: "/").last ?? "CodeBuddy session",
+                status: .idle,
+                terminalApp: detectTerminalForProcess(pid: record.pid),
+                workingDirectory: record.cwd,
+                startDate: Date(timeIntervalSince1970: record.startedAt / 1000)
+            ))
+        }
+        return sessions
+    }
+
+    /// Pure parse step for one `sessions/<pid>.json`, extracted so the parser
+    /// test harness can cover the malformed / non-interactive branches without
+    /// touching the filesystem.
+    static func parseCodeBuddySession(_ data: Data) -> CodeBuddySessionRecord? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pid = (json["pid"] as? NSNumber)?.int32Value,
+              let sessionId = json["sessionId"] as? String, !sessionId.isEmpty,
+              let cwd = json["cwd"] as? String, !cwd.isEmpty else { return nil }
+
+        // Headless (`-p`) runs write the same file; they have no terminal
+        // and never raise prompts, so surfacing them would create phantom
+        // rows. Treat a missing field as interactive for forward safety.
+        let kind = json["kind"] as? String ?? "interactive"
+        guard kind == "interactive" else { return nil }
+
+        let startedAt = (json["startedAt"] as? NSNumber)?.doubleValue ?? 0
+        return CodeBuddySessionRecord(pid: pid, sessionId: sessionId, cwd: cwd, startedAt: startedAt)
+    }
+
     // MARK: - Codex
 
     private func scanCodexSessions() -> [AgentSession] {
@@ -2093,4 +2168,13 @@ class AgentManager: ObservableObject {
         }
         return false
     }
+}
+
+/// One `<pid>.json` from `~/.codebuddy/sessions/`.
+struct CodeBuddySessionRecord: Equatable {
+    let pid: Int32
+    let sessionId: String
+    let cwd: String
+    /// Milliseconds since epoch, as CodeBuddy writes it. 0 when absent.
+    let startedAt: Double
 }

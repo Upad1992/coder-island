@@ -5,6 +5,7 @@ import Darwin
 enum AgentType: String, CaseIterable, Identifiable {
     case claudeCode = "claude"
     case codex = "codex"
+    case codebuddy = "codebuddy"
 
     var id: String { rawValue }
 
@@ -12,6 +13,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         switch self {
         case .claudeCode: return "Claude"
         case .codex: return "Codex"
+        case .codebuddy: return "CodeBuddy"
         }
     }
 }

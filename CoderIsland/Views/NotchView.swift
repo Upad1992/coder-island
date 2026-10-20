@@ -550,6 +550,8 @@ struct IslandView: View {
                     ClaudePixelChar(isAnimating: false)
                 case .codex:
                     CodexPixelChar(isAnimating: false)
+                case .codebuddy:
+                    CodeBuddyPixelChar(isAnimating: false)
                 }
             }
             .scaleEffect(0.9)
@@ -753,6 +755,7 @@ struct IslandView: View {
         switch type {
         case .claudeCode: return usageManager.claudeUsage
         case .codex:      return usageManager.codexUsage
+        case .codebuddy:  return nil
         }
     }
 
@@ -762,6 +765,9 @@ struct IslandView: View {
             return 0
         case .codex:
             return usageButtonSize.width + usageButtonSpacing
+        case .codebuddy:
+            // No usage source for CodeBuddy, so no button is rendered.
+            return 0
         }
     }
 
@@ -1049,10 +1055,13 @@ struct CompactSpriteAndIndicator: View {
         let spritePulse = hasPendingPermission || session.status == .waiting
         HStack(spacing: 0) {
             ZStack {
-                if session.agentType == .codex {
-                    CodexPixelChar(isAnimating: isActive, colorOverride: waitingColor)
-                } else {
+                switch session.agentType {
+                case .claudeCode:
                     ClaudePixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                case .codex:
+                    CodexPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                case .codebuddy:
+                    CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 }
                 // Compact bar takes every sound event (no sessionId
                 // filter) since whichever session fires we want the

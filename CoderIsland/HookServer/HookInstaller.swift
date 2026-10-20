@@ -56,6 +56,26 @@ class HookInstaller {
             .appendingPathComponent(".codex/hooks.json")
     }
 
+    /// CodeBuddy keeps its hooks inside the same settings file as everything
+    /// else (model, permissions, plugins…), so this path must be merged into,
+    /// never overwritten. Same schema as Claude Code.
+    private var codebuddySettingsFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".codebuddy/settings.json")
+    }
+
+    /// CodeBuddy lifecycle events we subscribe to. Deliberately excludes
+    /// `PreToolUse`: that hook runs synchronously before *every* tool call, so
+    /// mounting it is the one way this app could slow CodeBuddy's tool path
+    /// down. `PostToolUse` carries the same "what just ran" information one
+    /// step later, which is enough for the row subtitle and for dismissing a
+    /// card the user answered in the terminal.
+    static let codebuddyEventHookNames: [String] = [
+        "UserPromptSubmit",
+        "Stop",
+        "PostToolUse",
+    ]
+
     private init() {}
 
     /// Bash snippet injected at the top of every generated hook script.
@@ -100,6 +120,7 @@ class HookInstaller {
         createHookScripts()
         registerInClaudeSettings()
         registerInCodexSettings()
+        registerInCodeBuddySettings()
     }
 
     private func createHookScripts() {
@@ -320,6 +341,7 @@ class HookInstaller {
         guard let data = try? Data(contentsOf: settingsPath),
               var settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             unregisterFromCodexSettings()
+            unregisterFromCodeBuddySettings()
             return
         }
 
@@ -361,6 +383,7 @@ class HookInstaller {
         }
 
         unregisterFromCodexSettings()
+        unregisterFromCodeBuddySettings()
     }
 
     // MARK: - Codex hook registration
@@ -448,6 +471,114 @@ class HookInstaller {
                 debugLog("[HookInstaller] Codex hooks write failed: \(error)")
             }
         }
+    }
+
+    // MARK: - CodeBuddy hook registration
+
+    /// Merge Coder Island's hooks into `~/.codebuddy/settings.json`.
+    ///
+    /// That file also holds the user's model, permissions, plugins and their
+    /// own notification hooks, so this is a read-modify-write of the whole
+    /// object: everything we don't own is preserved verbatim, and our entries
+    /// are replaced (not appended) so repeated installs never accumulate.
+    private func registerInCodeBuddySettings() {
+        let url = codebuddySettingsFileURL
+
+        var root: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            root = existing
+        }
+
+        root["hooks"] = HookInstaller.mergingCodeBuddyHooks(
+            into: root["hooks"] as? [String: Any] ?? [:],
+            permissionCommand: hookDir.appendingPathComponent(permissionScript).path,
+            eventCommand: hookDir.appendingPathComponent(eventScript).path
+        )
+
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        do {
+            try SettingsFileStore.writeValidatedJSON(data, to: url)
+            debugLog("[HookInstaller] CodeBuddy hooks registered in \(url.path)")
+        } catch {
+            debugLog("[HookInstaller] CodeBuddy settings write failed: \(error)")
+        }
+    }
+
+    /// Remove only Coder Island's entries, leaving the user's own hooks and
+    /// every other settings key alone.
+    private func unregisterFromCodeBuddySettings() {
+        let url = codebuddySettingsFileURL
+        guard let data = try? Data(contentsOf: url),
+              var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var hooks = root["hooks"] as? [String: Any] else { return }
+
+        for key in HookInstaller.codebuddyEventHookNames + ["PermissionRequest"] {
+            guard var entries = hooks[key] as? [[String: Any]] else { continue }
+            entries.removeAll { HookInstaller.isCoderIslandEntry($0) }
+            if entries.isEmpty { hooks.removeValue(forKey: key) } else { hooks[key] = entries }
+        }
+
+        if hooks.isEmpty { root.removeValue(forKey: "hooks") } else { root["hooks"] = hooks }
+
+        guard let writeData = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        do {
+            try SettingsFileStore.writeValidatedJSON(writeData, to: url)
+            debugLog("[HookInstaller] CodeBuddy hooks removed from \(url.path)")
+        } catch {
+            debugLog("[HookInstaller] CodeBuddy settings write failed: \(error)")
+        }
+    }
+
+    /// Pure merge step, split out so the regression tests can prove the user's
+    /// existing hooks survive an install and that a second install is a no-op.
+    ///
+    /// `PermissionRequest` gets a single catch-all entry. A tool whitelist (the
+    /// shape used for Claude) is wrong here: CodeBuddy ships more tools than
+    /// Claude and adds them between releases, so a whitelist silently drops
+    /// prompts for anything it doesn't list.
+    static func mergingCodeBuddyHooks(
+        into existing: [String: Any],
+        permissionCommand: String,
+        eventCommand: String
+    ) -> [String: Any] {
+        var hooks = existing
+
+        let permissionHook: [String: Any] = [
+            "type": "command",
+            "command": permissionCommand,
+            "timeout": 300,
+        ]
+        let eventHook: [String: Any] = [
+            "type": "command",
+            "command": eventCommand,
+            "timeout": 5,
+        ]
+
+        var permissionEntries = hooks["PermissionRequest"] as? [[String: Any]] ?? []
+        permissionEntries.removeAll { isCoderIslandEntry($0) }
+        permissionEntries.append(["matcher": "", "hooks": [permissionHook]])
+        hooks["PermissionRequest"] = permissionEntries
+
+        for key in codebuddyEventHookNames {
+            var entries = hooks[key] as? [[String: Any]] ?? []
+            entries.removeAll { isCoderIslandEntry($0) }
+            entries.append(["hooks": [eventHook]])
+            hooks[key] = entries
+        }
+
+        return hooks
+    }
+
+    /// True when one hook entry contains at least one Coder Island command.
+    static func isCoderIslandEntry(_ entry: [String: Any]) -> Bool {
+        (entry["hooks"] as? [[String: Any]])?.contains {
+            ($0["command"] as? String)?.contains("coder-island") == true
+        } ?? false
     }
 
     private func chmod(_ path: String, _ mode: mode_t) {

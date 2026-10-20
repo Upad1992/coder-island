@@ -644,6 +644,83 @@ enum ParserTests {
             ) {
                 let json = HookServer.buildAskCancelHookOutput()
                 return json.contains("\"behavior\":\"deny\"") && json.contains("cancelled the question")
+            },
+            LogicTestCase(
+                "CodeBuddy session file parses into a record",
+                note: "~/.codebuddy/sessions/<pid>.json has the same shape as Claude's"
+            ) {
+                let json = #"{"pid":50418,"sessionId":"01a159a8-ce10-7b8c-b5e0-fdaac9d13b43","cwd":"/tmp/project","startedAt":1792505597401,"kind":"interactive"}"#
+                guard let record = AgentManager.parseCodeBuddySession(Data(json.utf8)) else { return false }
+                return record.pid == 50418
+                    && record.sessionId == "01a159a8-ce10-7b8c-b5e0-fdaac9d13b43"
+                    && record.cwd == "/tmp/project"
+                    && record.startedAt == 1792505597401
+            },
+            LogicTestCase(
+                "CodeBuddy session file rejects half-written records",
+                note: "a file caught mid-write must not create a phantom row"
+            ) {
+                let missingId = Data(#"{"pid":1,"cwd":"/tmp"}"#.utf8)
+                let missingCwd = Data(#"{"pid":1,"sessionId":"abc"}"#.utf8)
+                let notJSON = Data("{oops".utf8)
+                return AgentManager.parseCodeBuddySession(missingId) == nil
+                    && AgentManager.parseCodeBuddySession(missingCwd) == nil
+                    && AgentManager.parseCodeBuddySession(notJSON) == nil
+            },
+            LogicTestCase(
+                "CodeBuddy headless runs are not listed as sessions",
+                note: "`-p` runs write the same file but have no terminal and never prompt"
+            ) {
+                let headless = Data(#"{"pid":1,"sessionId":"abc","cwd":"/tmp","kind":"headless"}"#.utf8)
+                let interactive = Data(#"{"pid":1,"sessionId":"abc","cwd":"/tmp","kind":"interactive"}"#.utf8)
+                let noKind = Data(#"{"pid":1,"sessionId":"abc","cwd":"/tmp"}"#.utf8)
+                return AgentManager.parseCodeBuddySession(headless) == nil
+                    && AgentManager.parseCodeBuddySession(interactive) != nil
+                    && AgentManager.parseCodeBuddySession(noKind) != nil
+            },
+            LogicTestCase(
+                "CodeBuddy install keeps the user's own hooks",
+                note: "the bark phone-notification hooks share the same file and must survive"
+            ) {
+                let barkCommand = "bash ~/.codebuddy/scripts/notify-phone.sh arm"
+                let hookEntry: [String: Any] = ["type": "command", "command": barkCommand]
+                let barkEntry: [String: Any] = ["matcher": "", "hooks": [hookEntry]]
+                let existing: [String: Any] = ["Notification": [barkEntry]]
+
+                let merged = HookInstaller.mergingCodeBuddyHooks(
+                    into: existing,
+                    permissionCommand: "/x/coder-island-permission",
+                    eventCommand: "/x/coder-island-event"
+                )
+                let notificationEntries = merged["Notification"] as? [[String: Any]] ?? []
+                let permissionEntries = merged["PermissionRequest"] as? [[String: Any]] ?? []
+                let preserved = (notificationEntries.first?["hooks"] as? [[String: Any]])?
+                    .first?["command"] as? String
+
+                return notificationEntries.count == 1
+                    && preserved == barkCommand
+                    && permissionEntries.count == 1
+                    && HookInstaller.isCoderIslandEntry(permissionEntries[0])
+            },
+            LogicTestCase(
+                "CodeBuddy install is idempotent",
+                note: "install() runs on every launch; entries must not accumulate"
+            ) {
+                let once = HookInstaller.mergingCodeBuddyHooks(
+                    into: [:],
+                    permissionCommand: "/x/coder-island-permission",
+                    eventCommand: "/x/coder-island-event"
+                )
+                let twice = HookInstaller.mergingCodeBuddyHooks(
+                    into: once,
+                    permissionCommand: "/x/coder-island-permission",
+                    eventCommand: "/x/coder-island-event"
+                )
+                let permissionCount = (twice["PermissionRequest"] as? [[String: Any]])?.count ?? -1
+                let eventCounts = HookInstaller.codebuddyEventHookNames.map {
+                    (twice[$0] as? [[String: Any]])?.count ?? -1
+                }
+                return permissionCount == 1 && eventCounts.allSatisfy { $0 == 1 }
             }
         ]
     }

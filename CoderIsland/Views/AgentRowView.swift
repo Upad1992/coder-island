@@ -85,6 +85,9 @@ struct AgentRowView: View {
                     case .codex:
                         CodexPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                             .opacity(isDimmed ? 0.5 : 1)
+                    case .codebuddy:
+                        CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -279,6 +282,7 @@ struct SessionStatusIndicator: View {
         switch session.agentType {
         case .claudeCode: return Color(red: 0.85, green: 0.52, blue: 0.35)
         case .codex:      return Color(red: 0.25, green: 0.65, blue: 0.38)
+        case .codebuddy:  return Color(red: 0.61, green: 0.55, blue: 1.00)
         }
     }
 
@@ -816,6 +820,93 @@ struct CodexPixelChar: View {
             guard self.isAnimating, generation == self.blinkGeneration else { return }
             self.cursorVisible.toggle()
             self.blinkLoop(generation: generation)
+        }
+    }
+}
+
+// MARK: - CodeBuddy Pixel Character (eared head with two eye holes)
+
+/// Derived from CodeBuddy's app icon: an asymmetric, wedge-shaped creature
+/// with two pointed ears and two white capsule eyes tilted about 20°. At the
+/// 20 pt row size that tilt collapses into a diagonal smear, so this sprite
+/// keeps the ears (the other two sprites have none) and levels the eyes for
+/// legibility. The eye tilt is deliberately traded away — see
+/// `/tmp/cb-sprite/` for the rendered comparison.
+///
+/// Grid: 7 wide × 7 tall. Tweak pixel positions in pixel-editor.html.
+struct CodeBuddyPixelChar: View {
+    let isAnimating: Bool
+    var colorOverride: Color? = nil
+    var showGlow: Bool = true
+    @State private var blinkActive = false
+    @State private var blinkGeneration = 0
+
+    /// Body pixels. The two eye holes at (2,3) and (4,3) are intentionally
+    /// absent so the panel background shows through — PixelCharEngine paints
+    /// a single colour, so eyes have to be negative space (same trick the
+    /// Claude sprite uses).
+    private static let bodyPixels: [(Int, Int)] = [
+        // Row 0 — ear tips
+        (1,0),                  (5,0),
+        // Row 1
+        (1,1),(2,1),      (4,1),(5,1),
+        // Row 2 — full width
+        (0,2),(1,2),(2,2),(3,2),(4,2),(5,2),(6,2),
+        // Row 3 — holes at (2,3) and (4,3) are the eyes
+        (0,3),(1,3),      (3,3),      (5,3),(6,3),
+        // Row 4 — full width
+        (0,4),(1,4),(2,4),(3,4),(4,4),(5,4),(6,4),
+        // Row 5
+        (1,5),(2,5),(3,5),(4,5),(5,5),
+        // Row 6
+        (2,6),(3,6),(4,6),
+    ]
+
+    /// Closed-eye pixels: fill the two holes for ~120 ms so the sprite reads
+    /// as blinking rather than as a pair of static dots.
+    private static let closedEyePixels: [(Int, Int)] = [(2,3), (4,3)]
+
+    private var allPixels: [(Int, Int)] {
+        blinkActive ? Self.bodyPixels + Self.closedEyePixels : Self.bodyPixels
+    }
+
+    var body: some View {
+        PixelCharEngine(
+            isAnimating: isAnimating,
+            colorOverride: colorOverride,
+            idleColor: Color(red: 0.61, green: 0.55, blue: 1.00),
+            gridWidth: 7,
+            gridHeight: 7,
+            bobAmount: -1.0,
+            bobDuration: 0.30,
+            pixels: allPixels,
+            showGlow: showGlow
+        )
+        .onAppear { startBlink() }
+        .onChange(of: colorOverride) { _, _ in startBlink() }
+    }
+
+    // MARK: - Blink
+
+    /// Mirrors ClaudePixelChar's rhythm: no blinking while colour-overridden
+    /// (waiting / permission), because a changing face muddies that signal.
+    private func startBlink() {
+        blinkGeneration += 1
+        blinkActive = false
+        guard colorOverride == nil else { return }
+        scheduleNextBlink(generation: blinkGeneration)
+    }
+
+    private func scheduleNextBlink(generation: Int) {
+        let wait = Double.random(in: 4...6)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard generation == self.blinkGeneration, self.colorOverride == nil else { return }
+            self.blinkActive = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                guard generation == self.blinkGeneration else { return }
+                self.blinkActive = false
+                self.scheduleNextBlink(generation: generation)
+            }
         }
     }
 }

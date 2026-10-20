@@ -1019,6 +1019,8 @@ struct SettingsView: View {
                     ClaudePixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 case .codex:
                     CodexPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                case .codebuddy:
+                    CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 }
             }
             .scaleEffect(1.2)
@@ -1070,6 +1072,8 @@ struct SettingsView: View {
                             ClaudePixelChar(isAnimating: isActive, colorOverride: waitingColor)
                         case .codex:
                             CodexPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                        case .codebuddy:
+                            CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                         }
                     }
                     .pulsingOpacity(enabled: spritePulse)
