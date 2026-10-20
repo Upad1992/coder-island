@@ -83,6 +83,30 @@ Do NOT test: UI views, AppleScript jump, window layer.
 3. **`debugLog()` goes to `os_log`, not a file** — `log show` often misses it. Write to a
    file explicitly if you need it persisted.
 
+## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
+
+For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
+shipped artifact before designing around a claim. This project already paid for that lesson: the
+hook docs embedded in CodeBuddy 2.167.0 say `PermissionRequest` doesn't exist / can't decide, while
+the same binary's type declarations and call sites show it does (see `docs/codebuddy-hooks.md` §0).
+
+Readable artifacts on this machine:
+
+| Agent | Artifact | How to read |
+|---|---|---|
+| CodeBuddy | `/opt/homebrew/Cellar/codebuddy-code/<ver>/bin/codebuddy` | `strings` / byte-grep; minified JS inside a Mach-O |
+| Claude Code | `/opt/homebrew/Caskroom/claude-code/<ver>/claude` | same; useful as the reference implementation to diff against |
+| Trae CN | `/Applications/Trae CN.app/Contents/Resources/app` | unpacked Electron app, plain JS |
+| Codex | `codex-rs` sources / `~/.codex` | see `docs/` and the app-server protocol types |
+
+Method: grep for **type declarations** (`type X = {…}`) and **call sites**, not prose. A type
+declaration plus a call site is stronger evidence than a doc page; a doc page alone is the weakest.
+State the evidence class in what you write (documented / measured / inferred).
+
+What you *cannot* read is the runtime state of an interactive session. When a question needs a
+human to trigger something (a permission dialog, a GUI click), say exactly what to run and what to
+look for instead of guessing — and check the ingress log before concluding "it didn't fire".
+
 ## 8. Key Files
 
 | File | Purpose |
