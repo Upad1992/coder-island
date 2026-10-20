@@ -46,7 +46,7 @@ Rules:
 ## 6. Red Lines (Never Break)
 
 1. **Do not upgrade Swift language mode** (stays 5.0)
-2. **Do not touch the window layer** (`NotchWindow.swift`) — one approved exception: see `docs/adr/0001-move-permission-rule-writer-out-of-window-layer.md`
+2. **Do not touch the window layer** (`NotchWindow.swift`)
 3. **No third-party dependencies** (no SPM, no CocoaPods)
 4. **Never auto-approve permissions**
 5. **Do not introduce XCTest** — use the existing custom test pattern (`ParserTestCase`)

@@ -607,6 +607,7 @@
 |---|------|---------|---------|
 | 7.1 | 调研 CodeArts CLI 的 hook/通知机制 | — | 调研报告 |
 | 7.2 | 按需适配（弹卡 + 跳转） | — | 同 CodeBuddy |
+| 7.3 | 评估卡片是否支持 Claude 的「Yes, and switch to auto mode」选项 | PermissionView.swift + HookServer.swift | 先确认 hook 能否回传权限模式变更；不能则明确记录为不支持 |
 
 ---
 
