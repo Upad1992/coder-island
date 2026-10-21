@@ -80,15 +80,24 @@ tool_input, and tool_use_id」，与实际运行时不符**。这又一次印证
 先做一次交互态探针（卡片挂着时终端里是否同时存在原生对话框）再决定要不要走这两条路：
 若原生对话框不与 hook 并行，Claude 侧根本不会有「终端作答」，(c) 对它就是多余的。
 
+**探针结论（2026-10-21，measured）：原生对话框与我们的卡同时存在。** 触发一次 `Write`
+权限请求后，`hook-ingress.log` 里该 `PermissionRequest` 仍处于 pending（无任何 `Retire`），
+而终端已显示它自己的 `Do you want to create …?` 对话框。所以「终端作答」是真实场景，
+Claude 侧缺 (c) 是**实际缺口**而不是理论缺口：用户在终端答完后，卡片只能滞留到 TTL。
+
+同一次观测也说明 `awaitAutomatedChecksBeforeDialog` 在这条路径上是关闭的——hook 与对话框
+并行跑，不是「hook 先给决定、不给才弹框」。注意 CodeBuddy 相反：它的 hook 先 await，
+不给决定才弹自己的框（`checkPermission` → `dispatchReplPermissionRequest` → 否则
+`requestSecurityApproval`）。
+
 ## 已知缺口（接受，不补）
 
 - **用户在终端里点拒绝时没有信号。** 工具不执行 → 没有 `PostToolUse` → 卡片只能等 TTL。
   用「同会话 `Stop` 且此时无其他工具在跑」去近似会重新引入间接信号，不做。
 - **按下 Esc 中断后卡片会滞留到 TTL（或到 agent 退出）。** 那条连接仍然活着，我们无从得知
   turn 已被放弃。要缩短只能靠更短的 TTL，而那会损害正常作答的耐心。
-- **`awaitAutomatedChecksBeforeDialog` 的默认值未定位。** 它决定「卡片挂着时终端里是否同时
-  存在原生对话框」。若是 false，「终端作答」是真实场景，(c) 是主要撤卡路径；若是 true，
-  (c) 可能永不触发。因为 (c) 是严格正向的，两种情况都不会产生错误行为，故不作为前置条件。
+- **Claude Code 在终端里作答后卡片同样滞留到 TTL**（探针实测，见上）。这与上一条同源：
+  终端答完不会让那条 hook 连接消失。
 
 ## 顺带修正
 
