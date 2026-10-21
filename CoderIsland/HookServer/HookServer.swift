@@ -23,11 +23,11 @@ class HookServer {
     /// which is the pre-/clear behaviour.
     var canonicalSessionId: ((String, Int32?) -> String)?
 
-    /// Invoked when a pending request is dropped by the expiry sweeper.
-    /// Without this the connection is closed but the banner stays on
-    /// screen, and every button on it is a no-op because the entry is
-    /// already gone. Wired to the same dismissal used when the CLI
-    /// resolves a prompt out-of-band.
+    /// Invoked when a pending request is retired without a decision: the
+    /// asker is gone, the tool call it was waiting on already finished, or
+    /// the TTL ran out. Without this the connection is closed but the banner
+    /// stays on screen, and every button on it is a no-op because the entry
+    /// is already gone. See docs/adr/0006-retire-cards-on-causal-evidence-only.md.
     var onRequestExpired: ((_ requestId: String) -> Void)?
 
     /// Invoked when a non-interactive Claude Code event hook fires
@@ -45,8 +45,10 @@ class HookServer {
     func start() {
         let server = HookServerSocket(queue: queue)
         do {
-            try server.start { [weak self] action, payload, reply in
-                self?.handleRequest(actionLine: action, payloadData: payload, reply: reply)
+            try server.start { [weak self] action, payload, peer, reply in
+                self?.handleRequest(
+                    actionLine: action, payloadData: payload, peer: peer, reply: reply
+                )
             }
             socketServer = server
             startExpirySweeper()
@@ -63,7 +65,12 @@ class HookServer {
 
     // MARK: - Request dispatch
 
-    private func handleRequest(actionLine: String, payloadData: Data, reply: @escaping (Data) -> Void) {
+    private func handleRequest(
+        actionLine: String,
+        payloadData: Data,
+        peer: HookServerSocket.Peer,
+        reply: @escaping (Data) -> Void
+    ) {
         // The launcher passes its $PPID (the agent process) along with the
         // action: "permission 4711". Older launchers send the action alone,
         // in which case hookPid is nil and everything behaves as before.
@@ -90,6 +97,13 @@ class HookServer {
         // Claude appends to a standard one). Everything else about the request
         // is byte-identical, so both actions share this branch.
         let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy : .claude
+
+        // The id of the tool call this request is about — the only key that
+        // lets a later lifecycle event name *this* card instead of guessing
+        // from the session. CodeBuddy sends both `tool_use_id` and `call_id`;
+        // Claude Code's PermissionRequest sends neither, so its cards stay
+        // nil here and can only be retired by TTL or a dead asker.
+        let toolUseId = HookServer.toolUseId(in: json)
 
         // Capability gate. When the platform's "notify" switch is off we answer
         // "no decision" straight away: the agent falls back to its own prompt
@@ -151,7 +165,9 @@ class HookServer {
                 originalToolInput: nil,
                 createdAt: Date(),
                 sessionId: sessionId,
-                origin: origin
+                origin: origin,
+                toolUseId: toolUseId,
+                peer: peer
             )
 
             DispatchQueue.main.async {
@@ -202,7 +218,9 @@ class HookServer {
                 originalToolInput: toolInput,
                 createdAt: Date(),
                 sessionId: sessionId,
-                origin: .claude
+                origin: .claude,
+                toolUseId: toolUseId,
+                peer: peer
             )
             debugLog("[HookServer] Ask request created: id=\(requestId) q=\(question) opts=\(options.count)")
 
@@ -232,6 +250,26 @@ class HookServer {
                 toolName: toolName,
                 pid: hookPid
             )
+
+            // An event naming the exact tool call a card is waiting on is
+            // proof that call is over — the decision was made somewhere else
+            // (the CLI's own dialog). An event naming any other call, or no
+            // call at all, says nothing about the card and must not touch it:
+            // parallel tool calls finish while a card is still pending, and
+            // that used to dismiss every card of the session.
+            if let eventToolUseId = HookServer.toolUseId(in: json) {
+                let completed = pendingRequests
+                    .filter {
+                        HookServer.eventCompletesPendingRequest(
+                            eventToolUseId: eventToolUseId,
+                            pendingToolUseId: $0.value.toolUseId
+                        )
+                    }
+                    .map(\.key)
+                for id in completed {
+                    retire(requestId: id, reason: "tool-completed")
+                }
+            }
 
             // Respond right away so the shell script / Claude Code unblock.
             reply(Data("{}".utf8))
@@ -277,14 +315,59 @@ class HookServer {
         respondToPermission(requestId: requestId, decision: allow ? .allow : .deny)
     }
 
+    /// The id of the tool call a payload is talking about, if it names one.
+    /// CodeBuddy carries both `call_id` and `tool_use_id` (same value);
+    /// Claude Code's PostToolUse carries only `tool_use_id`, and its
+    /// PermissionRequest carries neither.
+    static func toolUseId(in json: [String: Any]) -> String? {
+        let raw = (json["tool_use_id"] as? String) ?? (json["call_id"] as? String)
+        guard let id = raw, !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// A lifecycle event only resolves a pending request when it names the
+    /// exact tool call that request is waiting on. Everything else is not
+    /// evidence: another call finishing, an event type that carries no id at
+    /// all (Stop, UserPromptSubmit), or a card that never had an id because
+    /// its platform doesn't report one (Claude Code's PermissionRequest).
+    /// Pure so the rule is testable without a socket — see ParserTests.
+    static func eventCompletesPendingRequest(
+        eventToolUseId: String?,
+        pendingToolUseId: String?
+    ) -> Bool {
+        guard let eventId = eventToolUseId, !eventId.isEmpty,
+              let pendingId = pendingToolUseId, !pendingId.isEmpty else { return false }
+        return eventId == pendingId
+    }
+
+    /// End a pending request without producing a decision for the agent.
+    /// Every non-answer ending goes through here so the three things that
+    /// must happen together never drift apart: the table entry dies, the
+    /// waiting helper is released, and the card leaves the screen.
+    private func retire(requestId: String, reason: String) {
+        guard let pending = pendingRequests.removeValue(forKey: requestId) else { return }
+        pending.reply(Data("{}".utf8))
+        HookServer.traceRetire(
+            requestId: requestId,
+            sessionId: pending.sessionId,
+            reason: reason,
+            age: Date().timeIntervalSince(pending.createdAt),
+            pid: pending.peer.pid
+        )
+        // Report the exact request, not its session: one session can hold
+        // several pending requests.
+        DispatchQueue.main.async { [weak self] in
+            self?.onRequestExpired?(requestId)
+        }
+    }
+
     /// Dismiss a permission request here without deciding: reply "no decision"
     /// so the CLI falls back to its own terminal prompt. This is the card's
     /// corner ×, and it is what makes "jump back and answer there" possible
     /// without first denying.
     func cancelPermission(requestId: String) {
         queue.async {
-            guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
-            pending.reply(Data("{}".utf8))
+            self.retire(requestId: requestId, reason: "dismissed")
         }
     }
 
@@ -495,34 +578,33 @@ class HookServer {
         guard sweepTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         // Sweep every 10s so the user-visible timeout lands close to
-        // the configured value instead of up to a minute late. The
+        // the configured value instead of up to a minute late, and so a
+        // request whose asker died is noticed in the same pass. The
         // sweep is O(n) over a dict that typically holds 0–2 entries.
         timer.schedule(deadline: .now() + 10, repeating: 10)
         timer.setEventHandler { [weak self] in
-            self?.sweepExpiredRequests()
+            self?.sweepPendingRequests()
         }
         timer.resume()
         sweepTimer = timer
     }
 
-    private func sweepExpiredRequests() {
+    private func sweepPendingRequests() {
+        // An asker that is gone can never receive an answer, so the card is
+        // dead no matter how young it is. Checked first because it is the
+        // only cause that can end a request within seconds of it appearing.
+        let orphanedIDs = pendingRequests
+            .filter { !$0.value.peer.isAlive() }
+            .map(\.key)
+        for id in orphanedIDs {
+            retire(requestId: id, reason: "peer-gone")
+        }
+
         let ttl = HookServer.resolvedPendingRequestTTL()
         let createdAt = pendingRequests.mapValues { $0.createdAt }
         let expiredIDs = HookServer.expiredRequestIDs(createdAt: createdAt, now: Date(), ttl: ttl)
-        guard !expiredIDs.isEmpty else { return }
         for id in expiredIDs {
-            guard let pending = pendingRequests.removeValue(forKey: id) else { continue }
-            // Best-effort: respond with an empty hook output so Claude
-            // Code unblocks (it falls back to its default permission /
-            // terminal-ask flow). Then drop the entry.
-            pending.reply(Data("{}".utf8))
-            // Report the exact request that expired, not its session: one
-            // session can hold several pending requests, and dropping all of
-            // them here is what used to make queue tabs disappear in pairs.
-            DispatchQueue.main.async { [weak self] in
-                self?.onRequestExpired?(id)
-            }
-            debugLog("[HookServer] Swept expired pending request id=\(id) age>\(Int(ttl))s")
+            retire(requestId: id, reason: "ttl")
         }
     }
 
@@ -622,6 +704,34 @@ class HookServer {
         toolName: String?,
         pid: Int32? = nil
     ) {
+        let agent = agentId.map { " agent=\($0.prefix(8))" } ?? ""
+        let tool = toolName.map { " tool=\($0)" } ?? ""
+        let ppid = pid.map { " ppid=\($0)" } ?? ""
+        appendIngress(
+            "\(AgentManager.iso8601TraceFormatter.string(from: Date())) \(eventName)"
+            + " sid=\(sessionId.prefix(8))\(agent)\(tool)\(ppid)"
+        )
+    }
+
+    /// Record why a pending request ended without an answer. Without this a
+    /// card that vanishes on its own leaves no trace at all, which is how the
+    /// old "any progress event means answered" dismissal stayed invisible.
+    static func traceRetire(
+        requestId: String,
+        sessionId: String,
+        reason: String,
+        age: TimeInterval,
+        pid: Int32?
+    ) {
+        let ppid = pid.map { " ppid=\($0)" } ?? ""
+        appendIngress(
+            "\(AgentManager.iso8601TraceFormatter.string(from: Date())) Retire"
+            + " id=\(requestId.prefix(8)) sid=\(sessionId.prefix(8))"
+            + " reason=\(reason) age=\(Int(age))s\(ppid)"
+        )
+    }
+
+    private static func appendIngress(_ line: String) {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/CoderIsland", isDirectory: true)
             .appendingPathComponent("hook-ingress.log")
@@ -630,13 +740,7 @@ class HookServer {
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil)
         }
-        let ts = AgentManager.iso8601TraceFormatter.string(from: Date())
-        let sid = String(sessionId.prefix(8))
-        let agent = agentId.map { " agent=\($0.prefix(8))" } ?? ""
-        let tool = toolName.map { " tool=\($0)" } ?? ""
-        let ppid = pid.map { " ppid=\($0)" } ?? ""
-        let line = "\(ts) \(eventName) sid=\(sid)\(agent)\(tool)\(ppid)\n"
-        guard let data = line.data(using: .utf8),
+        guard let data = "\(line)\n".data(using: .utf8),
               let handle = try? FileHandle(forWritingTo: url) else { return }
         defer { try? handle.close() }
         do {
@@ -787,6 +891,13 @@ private struct PendingRequest {
     let sessionId: String
     /// Which CLI sent this request — decides how a denial reason is worded.
     let origin: PermissionOrigin
+    /// The tool call this request is about, when the platform reports one.
+    /// Used to retire the card the moment that exact call finishes; nil cards
+    /// can only end by TTL or by the asker disappearing.
+    let toolUseId: String?
+    /// The process waiting for our reply. "Still alive" is what makes the
+    /// request answerable at all.
+    let peer: HookServerSocket.Peer
 }
 
 private enum RequestType {

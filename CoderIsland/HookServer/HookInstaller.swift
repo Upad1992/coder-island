@@ -263,16 +263,20 @@ class HookInstaller {
             settings = existing
         }
 
+        // 600s, not 300: this is the fuse that must outlast the user's TTL
+        // (slider max is 300). Equal values made the CLI kill the helper at
+        // the same moment our sweeper decided the request expired, so a card
+        // could vanish "early" at the maximum setting.
         let askHook: [String: Any] = [
             "type": "command",
             "command": hookDir.appendingPathComponent(askScript).path,
-            "timeout": 300
+            "timeout": 600
         ]
 
         let permissionHook: [String: Any] = [
             "type": "command",
             "command": hookDir.appendingPathComponent(permissionScript).path,
-            "timeout": 300
+            "timeout": 600
         ]
 
         let eventHook: [String: Any] = [
@@ -566,7 +570,8 @@ class HookInstaller {
         let permissionHook: [String: Any] = [
             "type": "command",
             "command": permissionCommand,
-            "timeout": 300,
+            // Must outlast the user's TTL (slider max 300) — see registerInClaudeSettings.
+            "timeout": 600,
         ]
         let eventHook: [String: Any] = [
             "type": "command",

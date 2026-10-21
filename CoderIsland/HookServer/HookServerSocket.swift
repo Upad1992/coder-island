@@ -25,7 +25,27 @@ import Darwin
 final class HookServerSocket {
     typealias Handler = (_ action: String,
                          _ payload: Data,
+                         _ peer: Peer,
                          _ reply: @escaping (Data) -> Void) -> Void
+
+    /// What we can learn about the process on the other end of a connection.
+    ///
+    /// The helper blocks on our reply, so "is that process still there" is the
+    /// only thing that tells us whether a pending request is still answerable.
+    /// See docs/adr/0006-retire-cards-on-causal-evidence-only.md.
+    struct Peer {
+        /// pid of the helper process, when the kernel reports it.
+        let pid: pid_t?
+        /// False once the peer process is gone, or once we already replied
+        /// (the fd is closed at that point, so there is nobody left to ask).
+        let isAlive: () -> Bool
+    }
+
+    /// Darwin does not import these as Swift constants. Values from <sys/un.h>:
+    ///   #define SOL_LOCAL      0
+    ///   #define LOCAL_PEERPID  0x002
+    private static let solLocal: Int32 = 0
+    private static let localPeerPid: Int32 = 0x002
 
     static let defaultPath: String = NSString(string: "~/.coder-island/hook.sock").expandingTildeInPath
 
@@ -178,10 +198,31 @@ final class HookServerSocket {
                 close(fd)
             }
 
+            // LOCAL_PEERPID answers "is the helper still there" without
+            // touching the wire protocol or trusting a pid we were told
+            // about: once the peer process is gone the kernel makes this
+            // call fail with ENOTCONN. Note that recv() returning 0 cannot
+            // tell us this — the helper always half-closes after sending.
+            var peerPidValue: pid_t = 0
+            var peerPidLen = socklen_t(MemoryLayout<pid_t>.size)
+            let peerPidKnown = getsockopt(
+                fd, HookServerSocket.solLocal, HookServerSocket.localPeerPid,
+                &peerPidValue, &peerPidLen
+            ) == 0
+            let peer = Peer(pid: peerPidKnown ? peerPidValue : nil) {
+                if fired { return false }
+                var pid: pid_t = 0
+                var len = socklen_t(MemoryLayout<pid_t>.size)
+                return getsockopt(
+                    fd, HookServerSocket.solLocal, HookServerSocket.localPeerPid,
+                    &pid, &len
+                ) == 0
+            }
+
             // Back to server queue for the handler so pendingRequests
             // access stays serialized.
             self?.queue.async {
-                self?.handler?(action, payload, reply)
+                self?.handler?(action, payload, peer, reply)
             }
         }
     }

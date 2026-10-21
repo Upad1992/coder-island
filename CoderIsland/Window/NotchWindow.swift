@@ -351,13 +351,6 @@ compactBarWidth = max(239, notchWidth + 80)
 
         self.contentView = container
 
-        // When AgentManager sees a hook event that means Claude has
-        // moved past a permission/ask prompt, drop any stale banners
-        // we're holding for that session.
-        agentManager.onSessionPromptsResolved = { [weak self] sessionId in
-            self?.viewModel.dismissPendingsForResolvedSession(sessionId: sessionId)
-        }
-
         // Let the view-model ask whether the cursor is still over the
         // currently-visible area (see docs on the property).
         viewModel.isCursorOverVisibleRect = { [weak self] in
@@ -787,40 +780,13 @@ class NotchWindowViewModel: ObservableObject {
         return suppress
     }
 
-    /// Drop any banners we're holding for `sessionId` because Claude
-    /// has clearly moved past the prompt. Called by AgentManager when
-    /// it sees a hook event for the session that's not the originating
-    /// PermissionRequest / AskUserQuestion (e.g. PostToolUse, Stop,
-    /// UserPromptSubmit). Covers the case where the user answered the
-    /// prompt directly in the CLI fallback UI instead of clicking the
-    /// Coder Island banner — without this, the stale banner sits
-    /// forever.
-    func dismissPendingsForResolvedSession(sessionId: String) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            let fallback = self.pendingSelectionFallback()
-            let beforePerm = self.pendingPermissions.count
-            let beforeAsk = self.pendingAsks.count
-            withAnimation(Self.expandAnimation) {
-                self.pendingPermissions.removeAll { $0.sessionId == sessionId }
-                self.pendingAsks.removeAll { $0.sessionId == sessionId }
-            }
-            let removed = (beforePerm - self.pendingPermissions.count)
-                        + (beforeAsk - self.pendingAsks.count)
-            if removed > 0 {
-                self.reconcileSelection(preferredFallback: fallback)
-                self.onStateChange?(self.isExpanded)
-            }
-        }
-    }
-
-    /// Drops exactly one pending request after it expired on the hook side.
+    /// Drops exactly one pending request after it ended without an answer —
+    /// its asker is gone, the tool call it was waiting on finished elsewhere,
+    /// the TTL ran out, or the user dismissed it.
     ///
-    /// The TTL sweeper used to route here via `dismissPendingsForResolvedSession`,
-    /// which removes *every* pending request belonging to the session. With one
-    /// card visible at a time that was invisible; with queue tabs it looks like
-    /// several unrelated requests vanish at once. Expiry only ever means "this
-    /// one request got no answer within the TTL".
+    /// Always one request by id, never by session: a session can hold several
+    /// pending requests, and dropping them together made unrelated queue tabs
+    /// vanish at once. See docs/adr/0006-retire-cards-on-causal-evidence-only.md.
     func expirePendingRequest(id: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }

@@ -12,12 +12,6 @@ func debugLog(_ msg: String) {
 class AgentManager: ObservableObject {
     @Published var sessions: [AgentSession] = []
     var onAskAppeared: (() -> Void)?
-    /// Fired when a hook event arrives that signals Claude has moved
-    /// past any pending permission/ask prompt for `sessionId` (e.g.
-    /// PostToolUse, Stop, UserPromptSubmit). Wired to
-    /// NotchWindowViewModel.dismissPendingsForResolvedSession so
-    /// banners answered in the CLI fallback don't sit forever.
-    var onSessionPromptsResolved: ((_ sessionId: String) -> Void)?
     private var scanTimer: Timer?
     private var currentScanInterval: TimeInterval = 3.0
     private var knownSessionIds: Set<String> = []
@@ -221,17 +215,6 @@ class AgentManager: ObservableObject {
             return
         }
 
-        // Any "moved past" hook event resolves outstanding banners for
-        // this session — covers the case where the user answered the
-        // permission/ask in the CLI fallback UI instead of clicking
-        // the Coder Island banner.
-        switch eventName {
-        case "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "UserPromptSubmit":
-            onSessionPromptsResolved?(sessionId)
-        default:
-            break
-        }
-
         session.lastUpdated = Date()
         traceStatusTransition(
             event: "hook_event",
@@ -428,14 +411,6 @@ class AgentManager: ObservableObject {
                         let oldLabels = s.askOptions?.map(\.label)
                         let newLabels = newAskO?.map(\.label)
                         if oldLabels != newLabels { s.askOptions = newAskO }
-                        // When the scan detects a session left .waiting,
-                        // dismiss any hook-based pendingAsks/permissions
-                        // that the ViewModel is still holding (covers the
-                        // case where the user declined / interrupted in the
-                        // terminal and no follow-up hook event arrived).
-                        if oldStatus == .waiting && effectiveStatus != .waiting {
-                            self.onSessionPromptsResolved?(s.id)
-                        }
                         if s.lastUserMessage != session.lastUserMessage { s.lastUserMessage = session.lastUserMessage }
                         if s.lastAssistantMessage != session.lastAssistantMessage { s.lastAssistantMessage = session.lastAssistantMessage }
                         if session.usageInfo != nil && s.usageInfo != session.usageInfo {

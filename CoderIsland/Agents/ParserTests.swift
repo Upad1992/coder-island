@@ -552,6 +552,46 @@ enum ParserTests {
                 ).isEmpty
             },
             LogicTestCase(
+                "Event naming the same tool call retires that one card",
+                note: "the only positive evidence: the call the card waits on really finished"
+            ) {
+                HookServer.eventCompletesPendingRequest(
+                    eventToolUseId: "call_00_abc",
+                    pendingToolUseId: "call_00_abc"
+                )
+            },
+            LogicTestCase(
+                "Event for a different tool call leaves the card alone",
+                note: "parallel tool calls finish while a card is pending — this is the bug being fixed"
+            ) {
+                !HookServer.eventCompletesPendingRequest(
+                    eventToolUseId: "call_00_other",
+                    pendingToolUseId: "call_00_abc"
+                )
+            },
+            LogicTestCase(
+                "Event carrying no tool call id never retires a card",
+                note: "Stop / UserPromptSubmit / Claude's PermissionRequest report no id at all"
+            ) {
+                !HookServer.eventCompletesPendingRequest(
+                    eventToolUseId: nil,
+                    pendingToolUseId: "call_00_abc"
+                )
+            },
+            LogicTestCase(
+                "Card without a tool call id is never retired by an event",
+                note: "Claude Code's PermissionRequest has no tool_use_id — its cards end by TTL or a dead asker"
+            ) {
+                !HookServer.eventCompletesPendingRequest(
+                    eventToolUseId: "call_00_abc",
+                    pendingToolUseId: nil
+                )
+                    && !HookServer.eventCompletesPendingRequest(
+                        eventToolUseId: "",
+                        pendingToolUseId: ""
+                    )
+            },
+            LogicTestCase(
                 "Settings write backs up the previous contents",
                 note: "a broken write must always be recoverable"
             ) {
