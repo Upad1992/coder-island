@@ -407,7 +407,7 @@ struct AskBannerView: View {
             HStack(spacing: 6) {
                 Text("🤖")
                     .font(.system(size: 12))
-                Text("Claude's Question")
+                Text("Question")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(tealColor)
             }
@@ -587,7 +587,7 @@ struct AskQuestionCard: View {
             HStack(spacing: 6) {
                 Text("🤖")
                     .font(.system(size: 12))
-                Text("Claude's Question")
+                Text("\(session.agentType.displayName)'s Question")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(tealColor)
             }

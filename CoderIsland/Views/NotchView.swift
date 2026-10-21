@@ -864,7 +864,7 @@ struct IslandView: View {
             Text("No active agents")
                 .font(.system(size: 13, weight: .medium, design: .monospaced))
                 .foregroundColor(.gray)
-            Text("Start Claude Code or Codex CLI\nto see sessions here")
+            Text("Start an agent\nto see sessions here")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(.gray.opacity(0.6))
                 .multilineTextAlignment(.center)
@@ -950,7 +950,7 @@ struct ExpandedSizingView: View {
                         Text("🏝").font(.system(size: 32))
                         Text("No active agents")
                             .font(.system(size: 13, weight: .medium, design: .monospaced))
-                        Text("Start Claude Code or Codex CLI\nto see sessions here")
+                        Text("Start an agent\nto see sessions here")
                             .font(.system(size: 11, design: .monospaced))
                             .multilineTextAlignment(.center)
                     }
