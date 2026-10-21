@@ -15,6 +15,15 @@ class AgentManager: ObservableObject {
     private var scanTimer: Timer?
     private var currentScanInterval: TimeInterval = 3.0
     private var knownSessionIds: Set<String> = []
+
+    /// Conversation id → the agent process that reported it through a hook.
+    ///
+    /// The only trustworthy answer to "whose transcript is this". Learned from
+    /// hooks (which carry `$PPID`) and persisted, because the scan needs it on
+    /// the next launch — the session file alone never records the pid for a
+    /// conversation created by `/clear`.
+    private var conversationOwnerByConversation: [String: Int32] =
+        AgentManager.loadConversationOwners()
     private let monitorStartedAt = Date()
     private let claudeDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
     private let codexDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
@@ -100,6 +109,12 @@ class AgentManager: ObservableObject {
     func canonicalSessionId(hookId: String, hookPid: Int32?) -> String {
         let resolve = { [weak self] () -> String in
             guard let self = self else { return hookId }
+            // Remember which process this conversation belongs to. Hook ids are
+            // the only place the mapping exists — the session file keeps the id
+            // from process start and is never updated after `/clear`.
+            if let pid = hookPid, pid > 0 {
+                self.recordConversationOwner(conversationId: hookId, pid: pid)
+            }
             // Two rows can briefly share a pid (a row keeps the old pid until
             // the next scan merges it, and embedded sessions have their own
             // row). Picking either one would attach the card to the wrong
@@ -613,7 +628,7 @@ class AgentManager: ObservableObject {
                       let pid = (json["pid"] as? NSNumber)?.intValue,
                       let fileCWD = json["cwd"] as? String else { continue }
                 if probePIDs.contains(Int32(pid)) { continue }
-                if isProcessRunning(pid: Int32(pid)) {
+                if Self.isProcessRunning(pid: Int32(pid)) {
                     liveAgentsPerCWD[fileCWD, default: 0] += 1
                 }
             }
@@ -628,7 +643,7 @@ class AgentManager: ObservableObject {
 
                 if probePIDs.contains(Int32(pid)) { continue }
 
-                guard isProcessRunning(pid: Int32(pid)) else {
+                guard Self.isProcessRunning(pid: Int32(pid)) else {
                     try? FileManager.default.removeItem(at: file)
                     continue
                 }
@@ -651,7 +666,11 @@ class AgentManager: ObservableObject {
                 // tabs into one session.
                 let isAloneInDirectory = (liveAgentsPerCWD[cwd] ?? 1) <= 1
                 let activeId = isAloneInDirectory
-                    ? (activeConversationId(sessionId: sessionId, cwd: cwd) ?? sessionId)
+                    ? (activeConversationId(
+                        sessionId: sessionId,
+                        cwd: cwd,
+                        sessionPid: Int32(pid)
+                    ) ?? sessionId)
                     : sessionId
                 let state = readSessionState(sessionId: activeId)
                 let terminal = detectTerminalForProcess(pid: Int32(pid))
@@ -1357,7 +1376,7 @@ class AgentManager: ObservableObject {
         for file in files where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file),
                   let record = AgentManager.parseCodeBuddySession(data),
-                  isProcessRunning(pid: record.pid) else { continue }
+                  Self.isProcessRunning(pid: record.pid) else { continue }
 
             sessions.append(AgentSession(
                 id: record.sessionId,
@@ -1989,7 +2008,18 @@ class AgentManager: ObservableObject {
     /// JSONL but the session file still points to the old sessionId. Find
     /// the newest JSONL in the matching project directory so hook events
     /// (which use the new ID) can be matched to the session.
-    private func activeConversationId(sessionId: String, cwd: String) -> String? {
+    /// Which transcript belongs to the process behind `sessionId`.
+    ///
+    /// Only needed when `/clear` gave the process a new conversation while its
+    /// session file still carries the old id. The newest file used to win,
+    /// which broke as soon as another agent ran in the same directory earlier:
+    /// the dead process' transcript stays newest, so the live one adopted it
+    /// and re-read someone else's unanswered question forever.
+    private func activeConversationId(
+        sessionId: String,
+        cwd: String,
+        sessionPid: Int32
+    ) -> String? {
         let projectKey = cwd.replacingOccurrences(of: "/", with: "-")
         let projectDir = claudeDir.appendingPathComponent("projects").appendingPathComponent(projectKey)
         guard let files = try? FileManager.default.contentsOfDirectory(
@@ -1997,23 +2027,44 @@ class AgentManager: ObservableObject {
             includingPropertiesForKeys: [.contentModificationDateKey]
         ) else { return nil }
 
-        let jsonlFiles = files.filter { $0.pathExtension == "jsonl" }
-        guard jsonlFiles.count > 1 else { return nil }  // No ambiguity
-
-        // Find the most recently modified JSONL
-        var newest: URL?
-        var newestDate: Date = .distantPast
-        for file in jsonlFiles {
-            if let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-               date > newestDate {
-                newestDate = date
-                newest = file
+        let candidates: [(id: String, modified: Date)] = files
+            .filter { $0.pathExtension == "jsonl" }
+            .map { file in
+                let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate) ?? .distantPast
+                return (id: file.deletingPathExtension().lastPathComponent, modified: date)
             }
-        }
 
-        guard let best = newest else { return nil }
-        let newId = best.deletingPathExtension().lastPathComponent
-        return newId != sessionId ? newId : nil
+        return AgentManager.chosenConversationId(
+            candidates: candidates,
+            currentId: sessionId,
+            sessionPid: sessionPid,
+            ownerByConversation: conversationOwnerByConversation
+        )
+    }
+
+    /// Pure form of the rule above, so it can be tested without a filesystem.
+    ///
+    /// A transcript written by another process belongs to that process for
+    /// good — its owner being dead does not make it fair game, because a dead
+    /// agent's transcript is exactly the one that sits there newest and lures
+    /// the live row. Transcripts with no recorded owner stay eligible, so a
+    /// conversation that started before we ever saw a hook for it still gets
+    /// found the old way.
+    static func chosenConversationId(
+        candidates: [(id: String, modified: Date)],
+        currentId: String,
+        sessionPid: Int32,
+        ownerByConversation: [String: Int32]
+    ) -> String? {
+        guard candidates.count > 1 else { return nil }  // no ambiguity
+
+        let eligible = candidates.filter { candidate in
+            guard let owner = ownerByConversation[candidate.id] else { return true }
+            return owner == sessionPid
+        }
+        guard let newest = eligible.max(by: { $0.modified < $1.modified }) else { return nil }
+        return newest.id != currentId ? newest.id : nil
     }
 
     private func getProcessCWD(pid: Int32) -> String? {
@@ -2039,8 +2090,45 @@ class AgentManager: ObservableObject {
 
     // MARK: - Helpers
 
-    private func isProcessRunning(pid: Int32) -> Bool {
+    static func isProcessRunning(pid: Int32) -> Bool {
         kill(pid, 0) == 0
+    }
+
+    // MARK: - Conversation ownership
+
+    private static var conversationOwnersURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".coder-island/cache/conversation-owners.json")
+    }
+
+    /// Entries are kept after their process dies on purpose: ownership is about
+    /// who wrote a transcript, not about who is still running. A recycled pid
+    /// can make a stranger look like the owner, which fails safe — the row just
+    /// keeps its own id instead of adopting someone else's conversation.
+    private static func loadConversationOwners() -> [String: Int32] {
+        guard let data = try? Data(contentsOf: conversationOwnersURL),
+              let stored = try? JSONDecoder().decode([String: Int32].self, from: data) else {
+            return [:]
+        }
+        return stored
+    }
+
+    /// One entry per conversation, written once. Bounded so the cache cannot
+    /// grow forever; starting over only costs one round of the old guessing.
+    private static let conversationOwnersLimit = 2000
+
+    private func recordConversationOwner(conversationId: String, pid: Int32) {
+        guard conversationOwnerByConversation[conversationId] != pid else { return }
+        conversationOwnerByConversation[conversationId] = pid
+        if conversationOwnerByConversation.count > AgentManager.conversationOwnersLimit {
+            conversationOwnerByConversation = [conversationId: pid]
+        }
+        guard let data = try? JSONEncoder().encode(conversationOwnerByConversation) else { return }
+        let url = AgentManager.conversationOwnersURL
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try? data.write(to: url, options: .atomic)
     }
 
     private func findProcesses(named names: [String]) -> [Int32] {
