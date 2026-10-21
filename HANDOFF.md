@@ -222,12 +222,21 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 
 **仍需你手点/真机（一次做完）**：
 
-1. Claude Code 里造并行工具调用（一个在等权限、另一个在跑），确认后者的 `PostToolUse` **不撤**前者的卡。
-2. CodeBuddy 同样来一次（两边生命周期事件集合不同）。
-3. 开一张卡后关掉终端，卡片应在 ≤10s 内消失（`hook-ingress.log` 里 `reason=peer-gone`）。
-4. 探针（不挡任何事）：卡片挂着时，终端里 Claude 自己的权限框是否**同时**出现。这决定
-   「终端作答」这个场景是否真实存在，从而决定要不要给 Claude 补 `tool_use_id` 关联
-   （它的 `PermissionRequest` 不带这个字段，见 ADR 0006「平台不对称」）。
+1. ~~Claude Code 里造并行工具调用~~ → **已验（2026-10-21，混合法）**。见
+   `docs/acceptance-parallel-card.md` §4「已完成记录」：合成卡挂真实 sid，真实 `PostToolUse(Read)`
+   到达后卡片仍在，两张截图均在。注意它覆盖的是「卡片带 `tool_use_id`」那条分支（真实场景里
+   只有 CodeBuddy 带），**不等于 Claude 侧也能被精确撤卡**。
+2. **真实双调用并发**：SKIP。本机 `permissions.defaultMode=auto`，长命令被直接放行，
+   造不出「一个被门挡、另一个在跑」。要验需先切回默认权限模式，代价是可能两条同时弹权限
+   （那时按 §3 应判「无法构造」）。CodeBuddy 同样未做。
+3. **关终端后卡片 ≤10s 消失**：未单独做。`peer-gone` 检测本身已被验证（148s 时由清理合成
+   客户端触发），但没走过「关闭真实终端」这条路径。
+4. ~~探针：卡片挂着时终端里有无原生对话框~~ → **已验：有，两者同时存在**（ADR 0006
+   「平台不对称」末尾，含日志证据）。
+
+**TTL 集成路径没被观测到过**：`pendingRequestTTLSeconds` 本机是 **300**（不是默认 120），
+148s 那次没到点，所以 `reason=ttl` 从未在真机上出现过。纯函数有单测，清扫器走的是同一条
+`retire`，风险低但未实测。
 
 ### 8.1 Claude Code `/clear` 验收复述
 

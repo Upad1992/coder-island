@@ -23,8 +23,14 @@
 | UNDECIDED | 并发结构成立但截图判不清，或日志与截图矛盾 |
 | SKIP | 结构没造出来。必须标注原因：`未产生权限请求` / `CLI 串行` / `无法构造` |
 
-`reason=ttl` 出现在卡片创建后约 120 秒是正常的超时清扫，不算失败。
-`reason=dismissed` 只可能来自点 ×，测试全程**不允许**出现 —— 执行者一下都不能点卡片按钮。
+`reason=ttl` 的出现时机由用户设置决定，不是固定的 120 秒：
+
+```bash
+defaults read com.coderisland.app pendingRequestTTLSeconds   # 本机当前 300
+```
+
+按那个值往后推（清扫每 10 秒一次，所以最多晚 10 秒）。`reason=dismissed` 只可能来自点 ×，
+测试全程**不允许**出现 —— 执行者一下都不能点卡片按钮。
 
 ## 1. 前置检查
 
@@ -98,6 +104,20 @@ Bash 执行 curl -sS --max-time 40 https://example.com -o /dev/null
 
 这条路径在旧代码下必然失败（旧代码按会话撤卡），对本 bug 的鉴别力完整；非真实部分只有
 「卡片由合成请求制造」，事件流来自真实 CLI。
+
+⚠️ **策略 4 覆盖的是「卡片带 `tool_use_id`」这条分支**（真实场景里只有 CodeBuddy 的卡带）。
+Claude Code 的 `PermissionRequest` 不带这个字段，它的卡 `toolUseId` 恒为 nil，永远不会走这条
+分支 —— 本次验收不能、也不应被读成「Claude 侧也能被精确撤卡」。
+
+用 `permission-cb` 时卡片会标成 CodeBuddy（`origin` 由 action 字符串决定），这是预期的；
+若希望卡片归属 Claude，改用 `permission` 动作即可，撤卡逻辑与 action 无关。
+
+### 已完成记录
+
+| 日期 | 策略 | 结论 | 备注 |
+|---|---|---|---|
+| 2026-10-21 | 4（混合法） | PASS | sid=d3fea4b1；`PermissionRequest 13:19:33` → 真实 `PostToolUse(Read) 13:19:43` → 窗口内无 `Retire`，两张截图卡片均在；收尾 `reason=peer-gone age=148s` 由清理合成客户端触发 |
+| 2026-10-21 | 1 / 2 / 3 | SKIP | `permissions.defaultMode=auto`，长命令被直接放行，造不出「一个被门挡、另一个在跑」 |
 
 ## 5. 取证
 
