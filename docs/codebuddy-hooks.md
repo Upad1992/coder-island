@@ -185,3 +185,23 @@ Consequence for denial reasons: `message` is delivered, but only as the *tool er
 carries error weight rather than instruction weight. The deny text is therefore phrased as an
 imperative ("Do not retry it as-is. Instead, do this: …") to give the model a chance of acting
 on it.
+
+## 10. Jump back needs no CodeBuddy-specific code (measured 2026-10-20)
+
+The existing tty path already lands on the right tab, because the session's pid comes straight
+from `~/.codebuddy/sessions/<pid>.json`:
+
+| Step | Evidence |
+|---|---|
+| the session file carries the real agent pid | file read |
+| `ps -o tty -p <pid>` returns a real pty (`ttys006` …) | measured on three live sessions |
+| ancestor walk `codebuddy → zsh → login → iTermServer-3.7.5` hits the `iterm` alias → `iTerm2` | `AgentManager.detectTerminalForProcess` |
+| the app's AppleScript tty match returns `matched` | measured with the same script the app runs |
+
+So `ITERM_SESSION_ID` is **not wired up**, deliberately. Facts recorded for whoever needs it:
+
+- `ITERM_SESSION_ID` is `w0t2p0:GUID`.
+- iTerm's AppleScript `id of session` is the **bare GUID** — neither `w0t2p0:GUID` nor
+  `w0t2p0-GUID`. Split on `:` and compare the tail.
+- Its only advantage over tty is surviving tty reuse, which requires a dead agent pid — and a
+  dead pid means the session is no longer listed. Upgrade path, not a known bug.

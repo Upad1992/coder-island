@@ -8,8 +8,8 @@
 - 分支 `feat/multi-agent-notch`，工作区干净
 - **阶段 0**：0.1 证书、0.2 备份、0.3 CodeBuddy 调研已完成；0.4 Trae 只做了 5 分钟事实检查（`~/.trae-cn/hooks.json` 存在且与 CodeBuddy 同构），完整调研留到 5.1
 - **阶段 1**：1.1 / 1.2 / 1.3 全部完成并**经用户真机验收**
-- **阶段 2**：2.1 完成（结论见 `docs/codebuddy-hooks.md`，含 §0 对内置文档的更正）；**2.2 已完成并真机验收**（弹卡 / 允许 / 拒绝 / 取消全通过）；2.4 原结论被推翻（CodeBuddy 支持原地审批）
-- 下一步：**2.3 跳转**（iTerm2 tab 定位）
+- **阶段 2**：**全部完成并真机验收**。2.1 结论见 `docs/codebuddy-hooks.md`；2.2 弹卡/允许/拒绝/取消全通；2.3 无需改代码（现有 tty 链路已覆盖）；2.4 原结论被推翻（CodeBuddy 支持原地审批）
+- 下一步：**阶段 3 —— 按平台的功能开关**（弹卡 / 原地审批 / 跳转三项独立开关）
 - 阶段 1 尚未合并 `stable`、未打 tag —— 这两步归用户
 
 ## 2. 构建与验收回路（照抄即可）
@@ -81,9 +81,9 @@ cat ~/Library/Logs/CoderIsland/parser-tests.log    # 当前 28/28
 1. `PermissionRequest` 在真实 TUI 弹窗时**确实触发**，payload 与 Claude 同构
 2. **`updatedPermissions` 被忽略** —— 三条相同命令弹了三次，「允许且不再问」在 CodeBuddy 上不生效，所以对 CodeBuddy 隐藏了该按钮。详见 `docs/codebuddy-hooks.md` §9
 
-**2.3 跳转**：优先 `ITERM_SESSION_ID`，兜底 hook 的 `$PPID` 的 tty。
-- 已确认：`ITERM_SESSION_ID` 形如 `w0t2p0:GUID`（**冒号**分隔）；hook 的 `$PPID` 就是 agent 进程
-- 未确认：iTerm2 AppleScript 的 `unique id` 用的是冒号还是短横线，实现前先实测
+**2.3 已完成，没有写代码**：
+- pid 来自 `sessions/<pid>.json`，`ps -o tty` 能解出真 pty，祖先链 `codebuddy → zsh → login → iTermServer` 命中 `iterm` 别名，AppleScript tty 匹配返回 `matched`
+- `ITERM_SESSION_ID` 故意没接：iTerm 的 `id of session` 是**裸 GUID**（`w0t2p0:` 前缀要去掉），只有 tty 复用场景才需要，见 `docs/codebuddy-hooks.md` §10
 
 **2.4**：结论已被推翻，就地审批走 `PermissionRequest`，证据见 `docs/codebuddy-hooks.md` §0。
 
