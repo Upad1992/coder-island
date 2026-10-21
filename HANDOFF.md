@@ -154,11 +154,16 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - **用户在终端里点拒绝时没有信号**：工具不执行 → 没有 `PostToolUse` → 卡等到 TTL
 - **按 Esc 中断后卡片会滞留到 TTL**：实测 CLI 的 `interrupt` 分支**不杀** hook 子进程，
   那条 socket 仍活着，我们无从得知 turn 已放弃
-- **死会话不从列表移除**（2026-10-21 发现，与本轮改动无关）：`AgentManager.swift:631-633`
-  只对「有 pid 的 session 文件」做存活检查并删除；从 jsonl 发现的那条路径没有等价检查。
-  于是关掉终端后，行还在、状态停在 `Waiting for answer`——因为 jsonl 里那条 AskUserQuestion
-  没有结果，解析器每秒都会重新得出同一个 `waiting`（`status-trace.log` 里可复现）。
-  以前卡片和行一起被撤所以看不出来，现在卡撤干净了，行留下就显形了
+- **活会话被套上死会话的对话文件**（2026-10-21 发现，与本轮改动无关）：同一目录先后跑过多个
+  agent 时，`AgentManager.swift:652-654` 在「该目录只剩一个活进程」的情况下用**该目录里最新的
+  jsonl** 当它的会话 id。后死掉那个进程留下的 jsonl 往往最新，于是活进程被绑到死对话上：
+  行永远停在 `Waiting for answer`，因为那条 jsonl 尾部是没有结果的 AskUserQuestion，
+  解析器每秒重算一次同一个结论（`status-trace.log` 里可复现）。
+  实证据：`~/.claude/sessions/83862.json` 的 pid 83862 仍活着、cwd `~/Downloads`，
+  而它被算出 id=`5aad58a1`，属于已死的 pid 5503。
+  这是 SRS 7.4「同目录多 agent + `/clear`」在**会话行**上的残留；卡片侧已由 pid 兜底修好，
+  行侧没有。可用的精确修法是复用 hook 上报的 `(conversationId → agentPid)` 正向映射，
+  不要再用「最新 jsonl」猜
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 1 条）
 - **Trae 的「等用户回答」抓不到**：AskUserQuestion 抛出时 turn 已闭合，看起来与「已完成」一样，
   所以卡片文案必须中性（「这一轮结束了」），不能写「已完成」
@@ -238,7 +243,7 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
    关掉终端 → `13:57:32 Retire id=71626FA4 reason=peer-gone age=25s`。卡片撤掉，机制成立。
    注意 `age` 是从建卡算起，不是从关窗算起。
    **但它暴露了一个独立问题**：那个会话的**行**还留在列表里（紧凑条上的橙色图标），状态停在
-   `Waiting for answer`。见 §6「死会话不移除」。
+   `Waiting for answer`。根因见 §6「活会话被套上死会话的对话文件」。
 4. **CodeBuddy 的同等并发测试**：押后到日常使用中观察。真实使用里遇到「另一个调用完成时
    卡还在」就记一笔；若卡被撤了，取 `hook-ingress.log` 当时的 `Retire` 行。
 5. ~~探针：卡片挂着时终端里有无原生对话框~~ → **已验：有，两者同时存在**（ADR 0006
