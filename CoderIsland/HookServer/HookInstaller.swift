@@ -140,7 +140,7 @@ class HookInstaller {
         #!/bin/bash
         # Coder Island - Permission Hook (launcher)
         \(Self.appGuard)
-        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission "$PPID"
         exit 0
         """
 
@@ -148,7 +148,7 @@ class HookInstaller {
         #!/bin/bash
         # Coder Island - AskUserQuestion Hook (launcher)
         \(Self.appGuard)
-        exec "$_CI_APP/Contents/Helpers/coder-island-hook" ask
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" ask "$PPID"
         exit 0
         """
 
@@ -156,7 +156,7 @@ class HookInstaller {
         #!/bin/bash
         # Coder Island - CodeBuddy Permission Hook (launcher)
         \(Self.appGuard)
-        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission-cb
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission-cb "$PPID"
         exit 0
         """
 
@@ -164,7 +164,7 @@ class HookInstaller {
         #!/bin/bash
         # Coder Island - Lifecycle Event Relay (launcher)
         \(Self.appGuard)
-        exec "$_CI_APP/Contents/Helpers/coder-island-hook" event
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" event "$PPID"
         exit 0
         """
 

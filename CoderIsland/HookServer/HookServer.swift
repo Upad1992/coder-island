@@ -41,7 +41,7 @@ class HookServer {
         let server = HookServerSocket(queue: queue)
         do {
             try server.start { [weak self] action, payload, reply in
-                self?.handleRequest(action: action, payloadData: payload, reply: reply)
+                self?.handleRequest(actionLine: action, payloadData: payload, reply: reply)
             }
             socketServer = server
             startExpirySweeper()
@@ -58,9 +58,15 @@ class HookServer {
 
     // MARK: - Request dispatch
 
-    private func handleRequest(action: String, payloadData: Data, reply: @escaping (Data) -> Void) {
+    private func handleRequest(actionLine: String, payloadData: Data, reply: @escaping (Data) -> Void) {
+        // The launcher passes its $PPID (the agent process) along with the
+        // action: "permission 4711". Older launchers send the action alone,
+        // in which case hookPid is nil and everything behaves as before.
+        let parts = actionLine.split(separator: " ", maxSplits: 1).map(String.init)
+        let action = parts.first ?? actionLine
+        let hookPid: Int32? = parts.count > 1 ? Int32(parts[1]) : nil
         let body = String(data: payloadData, encoding: .utf8) ?? ""
-        debugLog("[HookServer] action=\(action) bodyLen=\(body.count)")
+        debugLog("[HookServer] action=\(action) hookPid=\(hookPid.map(String.init) ?? "nil") bodyLen=\(body.count)")
         guard let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
             debugLog("[HookServer] JSON parse failed, body: \(body.prefix(200))")
             reply(Data("{}".utf8))
@@ -104,7 +110,8 @@ class HookServer {
                 eventName: "PermissionRequest",
                 sessionId: sessionId,
                 agentId: nil,
-                toolName: toolName
+                toolName: toolName,
+                pid: hookPid
             )
             let toolInput = (json["tool_input"] as? [String: Any])
                 ?? (json["toolInput"] as? [String: Any])
@@ -148,7 +155,8 @@ class HookServer {
                 eventName: "AskUserQuestion",
                 sessionId: sessionId,
                 agentId: nil,
-                toolName: "AskUserQuestion"
+                toolName: "AskUserQuestion",
+                pid: hookPid
             )
             let toolInput = json["tool_input"] as? [String: Any] ?? json
             var question = "Question from Claude"
@@ -209,7 +217,8 @@ class HookServer {
                 eventName: eventName,
                 sessionId: sessionId,
                 agentId: agentId,
-                toolName: toolName
+                toolName: toolName,
+                pid: hookPid
             )
 
             // Respond right away so the shell script / Claude Code unblock.
@@ -598,7 +607,8 @@ class HookServer {
         eventName: String,
         sessionId: String,
         agentId: String?,
-        toolName: String?
+        toolName: String?,
+        pid: Int32? = nil
     ) {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/CoderIsland", isDirectory: true)
@@ -612,7 +622,8 @@ class HookServer {
         let sid = String(sessionId.prefix(8))
         let agent = agentId.map { " agent=\($0.prefix(8))" } ?? ""
         let tool = toolName.map { " tool=\($0)" } ?? ""
-        let line = "\(ts) \(eventName) sid=\(sid)\(agent)\(tool)\n"
+        let ppid = pid.map { " ppid=\($0)" } ?? ""
+        let line = "\(ts) \(eventName) sid=\(sid)\(agent)\(tool)\(ppid)\n"
         guard let data = line.data(using: .utf8),
               let handle = try? FileHandle(forWritingTo: url) else { return }
         defer { try? handle.close() }

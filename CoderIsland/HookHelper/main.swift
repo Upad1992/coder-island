@@ -34,6 +34,19 @@ private func run() -> Int32 {
     guard args.count >= 2, !args[1].isEmpty else { return 0 }
     let action = args[1]
 
+    // The launcher passes its own $PPID (the agent process that spawned the
+    // hook) as argv[2]. Sent as part of the action line so the payload stays
+    // byte-identical to what the agent produced: "<action> <pid>\n<payload>".
+    // Absent for older installed launchers, in which case we send just the
+    // action and the server treats the pid as unknown.
+    let hookPid: String? = {
+        guard args.count >= 3 else { return nil }
+        let raw = args[2].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, raw.allSatisfy({ $0.isNumber }) else { return nil }
+        return raw
+    }()
+    let actionLine = hookPid.map { action + " " + $0 } ?? action
+
     let payloadData = FileHandle.standardInput.readDataToEndOfFile()
     let payload = [UInt8](payloadData)
 
@@ -67,10 +80,10 @@ private func run() -> Int32 {
     }
     guard connectResult == 0 else { return 0 }
 
-    // Build request: "<action>\n<payload>"
+    // Build request: "<action> [<pid>]\n<payload>"
     var request: [UInt8] = []
-    request.reserveCapacity(action.utf8.count + 1 + payload.count)
-    request.append(contentsOf: action.utf8)
+    request.reserveCapacity(actionLine.utf8.count + 1 + payload.count)
+    request.append(contentsOf: actionLine.utf8)
     request.append(0x0A)
     request.append(contentsOf: payload)
 
