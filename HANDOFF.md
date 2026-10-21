@@ -87,10 +87,9 @@ cat ~/Library/Logs/CoderIsland/parser-tests.log    # 当前 28/28
 
 **2.4**：结论已被推翻，就地审批走 `PermissionRequest`，证据见 `docs/codebuddy-hooks.md` §0。
 
-## 8. 本次测试期间的环境改动（**待恢复**）
+## 8. 测试期间的环境改动（已恢复）
 
-- `~/.codebuddy/settings.json` 里三条 bark hook（`Notification` / `UserPromptSubmit` / `PreToolUse` → `notify-phone.sh`）**已按 Q5=B 临时移除**，两处备份：
-  - `/tmp/codebuddy-backups/<时间戳>/settings.json`（原始）
-  - 备份目录时间戳记录在 `/tmp/codebuddy-backups/LATEST`
-- 用户配置里现在只有本应用装的四条 hook。验收通过后需把 bark 三条**逐字恢复**（或先跑一次 app 的卸载再恢复）
+- 2.2 验收期间按 Q5=B 临时移除过三条 bark hook（`Notification` / `UserPromptSubmit` / `PreToolUse` → `notify-phone.sh`），**2026-10-20 已逐条恢复**，与我们的四条并存、无重复
+- 当前 `~/.codebuddy/settings.json` 的 hooks：`PermissionRequest`→`coder-island-cb-permission`；`PostToolUse`/`Stop`/`UserPromptSubmit`→`coder-island-event`；外加 bark 的三条
+- 原始备份仍留在 `/tmp/codebuddy-backups/20261020-224926/settings.json`（时间戳记在 `/tmp/codebuddy-backups/LATEST`）
 
