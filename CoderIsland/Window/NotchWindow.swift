@@ -629,6 +629,7 @@ compactBarWidth = max(239, notchWidth + 80)
             pendingPermissionsCount: viewModel.pendingPermissions.count,
             pendingAsksCount: viewModel.pendingAsks.count,
             topReservedSpace: topReserved,
+            selectedPendingTabId: viewModel.selectedPendingRequestId,
             viewModel: viewModel,
             agentManager: agentManager
         )
@@ -669,6 +670,26 @@ class NotchWindowViewModel: ObservableObject {
     @Published var isExpanded = false
     @Published var pendingPermissions: [PermissionRequest] = []
     @Published var pendingAsks: [AskRequest] = []
+    /// Which queue tab the user is looking at.
+    ///
+    /// This lives on the view model rather than the view because
+    /// `ExpandedSizingView` — the no-ScrollView mirror that
+    /// `measureExpandedContentHeight` renders to size the window — has no access
+    /// to view-local state. If it measured a different card than the one on
+    /// screen, the panel would be sized for the wrong request and clip the
+    /// taller one.
+    @Published var selectedPendingRequestId: String? {
+        didSet {
+            guard oldValue != selectedPendingRequestId else { return }
+            // Different requests produce differently sized cards, so the window
+            // has to re-measure. Deferred for the same reentrancy reason as
+            // `respondPermissionDeferred`: let the click handler return first.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.onStateChange?(self.isExpanded)
+            }
+        }
+    }
     /// Set by `NotchWindow.applyFullscreenHidingIfNeeded` when the
     /// "Hide in fullscreen" setting is on AND the active space is a
     /// fullscreen one. NotchView reads this to render the compact
@@ -722,6 +743,7 @@ class NotchWindowViewModel: ObservableObject {
         withAnimation(Self.expandAnimation) {
             pendingPermissions.append(request)
         }
+        reconcileSelection()
         SoundManager.shared.playPermissionNeeded()
         if !isExpanded && !shouldSuppressAutoExpand(forSessionId: request.sessionId) {
             toggle() // Auto-expand on permission request
@@ -733,6 +755,7 @@ class NotchWindowViewModel: ObservableObject {
         withAnimation(Self.expandAnimation) {
             pendingAsks.append(request)
         }
+        reconcileSelection()
         SoundManager.shared.playAskQuestion()
         if !isExpanded && !shouldSuppressAutoExpand(forSessionId: request.sessionId) {
             toggle()
@@ -775,6 +798,7 @@ class NotchWindowViewModel: ObservableObject {
     func dismissPendingsForResolvedSession(sessionId: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            let fallback = self.pendingSelectionFallback()
             let beforePerm = self.pendingPermissions.count
             let beforeAsk = self.pendingAsks.count
             withAnimation(Self.expandAnimation) {
@@ -784,9 +808,65 @@ class NotchWindowViewModel: ObservableObject {
             let removed = (beforePerm - self.pendingPermissions.count)
                         + (beforeAsk - self.pendingAsks.count)
             if removed > 0 {
+                self.reconcileSelection(preferredFallback: fallback)
                 self.onStateChange?(self.isExpanded)
             }
         }
+    }
+
+    /// Drops exactly one pending request after it expired on the hook side.
+    ///
+    /// The TTL sweeper used to route here via `dismissPendingsForResolvedSession`,
+    /// which removes *every* pending request belonging to the session. With one
+    /// card visible at a time that was invisible; with queue tabs it looks like
+    /// several unrelated requests vanish at once. Expiry only ever means "this
+    /// one request got no answer within the TTL".
+    func expirePendingRequest(id: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let fallback = self.pendingSelectionFallback()
+            withAnimation(Self.expandAnimation) {
+                self.pendingPermissions.removeAll { $0.id == id }
+                self.pendingAsks.removeAll { $0.id == id }
+            }
+            self.reconcileSelection(preferredFallback: fallback)
+            self.onStateChange?(self.isExpanded)
+        }
+    }
+
+    /// Which tab should take over when the selected one disappears: the one
+    /// immediately to its **left**, i.e. what the user was looking at before.
+    /// Answering the first tab has no left neighbour, so it falls through to the
+    /// new first item.
+    ///
+    /// Must be called *before* the request is removed — afterwards the index is
+    /// gone and there is nothing to walk back from.
+    ///
+    /// Not private: `cancelPermission` lives in an extension in NotchView.swift
+    /// (that file is the red line), so it needs to call this across files.
+    func pendingSelectionFallback() -> String? {
+        let ids = pendingPermissions.map(\.id) + pendingAsks.map(\.id)
+        guard let selected = selectedPendingRequestId,
+              let index = ids.firstIndex(of: selected) else { return ids.first }
+        if index > 0 { return ids[index - 1] }
+        return ids.dropFirst().first
+    }
+
+    /// Keeps the selected tab pointing at a request that still exists.
+    ///
+    /// This is what makes "answer one, the next one comes up" work without a
+    /// separate auto-advance path. `preferredFallback` is the pre-computed left
+    /// neighbour from `pendingSelectionFallback()`; without it the fallback is
+    /// just the first item, which yanks the user back to the head of the queue
+    /// no matter which tab they were on.
+    func reconcileSelection(preferredFallback: String? = nil) {
+        let ids = pendingPermissions.map(\.id) + pendingAsks.map(\.id)
+        if let selected = selectedPendingRequestId, ids.contains(selected) { return }
+        if let preferred = preferredFallback, ids.contains(preferred) {
+            selectedPendingRequestId = preferred
+            return
+        }
+        selectedPendingRequestId = ids.first
     }
 
     func allowPermission(_ id: String) {
@@ -813,10 +893,12 @@ class NotchWindowViewModel: ObservableObject {
         // and trigger a window resize (which measures the view tree).
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            let fallback = self.pendingSelectionFallback()
             withAnimation(Self.expandAnimation) {
                 self.pendingPermissions.removeAll { $0.id == id }
             }
             HookServer.shared.respondToPermission(requestId: id, decision: decision, message: message)
+            self.reconcileSelection(preferredFallback: fallback)
             self.onStateChange?(self.isExpanded)
         }
     }
@@ -824,10 +906,12 @@ class NotchWindowViewModel: ObservableObject {
     func answerAsk(_ id: String, answer: String) {
         // Find the session this ask belongs to and clear its ask data
         let sessionId = pendingAsks.first(where: { $0.id == id })?.sessionId
+        let fallback = pendingSelectionFallback()
         withAnimation(Self.expandAnimation) {
             pendingAsks.removeAll { $0.id == id }
         }
         HookServer.shared.respondToAsk(requestId: id, answer: answer)
+        reconcileSelection(preferredFallback: fallback)
 
         // Clear JSONL-detected ask for the same session so it doesn't linger
         if let sid = sessionId, let agentManager = agentManager {
@@ -843,10 +927,12 @@ class NotchWindowViewModel: ObservableObject {
     /// and shows its own terminal prompt.
     func cancelAsk(_ id: String) {
         let sessionId = pendingAsks.first(where: { $0.id == id })?.sessionId
+        let fallback = pendingSelectionFallback()
         withAnimation(Self.expandAnimation) {
             pendingAsks.removeAll { $0.id == id }
         }
         HookServer.shared.cancelAsk(requestId: id)
+        reconcileSelection(preferredFallback: fallback)
 
         // The JSONL still describes the session as waiting for an answer.
         // Drop that too, otherwise the card immediately reappears in its

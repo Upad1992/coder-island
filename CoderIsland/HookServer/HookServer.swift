@@ -23,7 +23,7 @@ class HookServer {
     /// screen, and every button on it is a no-op because the entry is
     /// already gone. Wired to the same dismissal used when the CLI
     /// resolves a prompt out-of-band.
-    var onRequestExpired: ((_ sessionId: String) -> Void)?
+    var onRequestExpired: ((_ requestId: String) -> Void)?
 
     /// Invoked when a non-interactive Claude Code event hook fires
     /// (PreToolUse / PostToolUse / PostToolUseFailure / Stop / StopFailure /
@@ -482,9 +482,11 @@ class HookServer {
             // Code unblocks (it falls back to its default permission /
             // terminal-ask flow). Then drop the entry.
             pending.reply(Data("{}".utf8))
-            let sessionId = pending.sessionId
+            // Report the exact request that expired, not its session: one
+            // session can hold several pending requests, and dropping all of
+            // them here is what used to make queue tabs disappear in pairs.
             DispatchQueue.main.async { [weak self] in
-                self?.onRequestExpired?(sessionId)
+                self?.onRequestExpired?(id)
             }
             debugLog("[HookServer] Swept expired pending request id=\(id) age>\(Int(ttl))s")
         }

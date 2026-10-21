@@ -113,8 +113,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // The sweeper drops stale requests on its own; take the banner
         // down too, otherwise it stays clickable while every button is
         // already a no-op.
-        server.onRequestExpired = { [weak self] sessionId in
-            self?.islandWindow?.viewModel.dismissPendingsForResolvedSession(sessionId: sessionId)
+        server.onRequestExpired = { [weak self] requestId in
+            self?.islandWindow?.viewModel.expirePendingRequest(id: requestId)
         }
 
         server.onLifecycleEvent = { [weak self] eventName, sessionId, agentId, toolName, toolInput, errorMessage in

@@ -312,6 +312,36 @@ struct IslandView: View {
 
     // MARK: - Expanded Panel
 
+    /// Extra clearance under the camera cutout.
+    ///
+    /// `topReservedSpace` already resolves to `topInset - 8`. On this machine
+    /// `topInset` is 38 (menu bar) against a 32pt cutout, leaving 10pt; but on a
+    /// machine where the menu bar is exactly as tall as the notch the same
+    /// expression leaves 4pt, which reads as content pressed against the cutout.
+    /// 8pt buys >=12pt on every configuration.
+    static let extraTopClearance: CGFloat = 8
+
+    /// Pending requests as queue tabs, in arrival order.
+    private var pendingTabs: [PendingTabItem] {
+        pendingTabItems(
+            permissions: viewModel.pendingPermissions,
+            asks: viewModel.pendingAsks,
+            sessions: agentManager.sessions
+        )
+    }
+
+    private func sessionList(excludingSessionIds ids: Set<String>) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(spacing: 4) {
+                ForEach(agentManager.sessions.filter { !ids.contains($0.id) }) { session in
+                    SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     private var orphanPermissions: [PermissionRequest] {
         let activeSessionIds = Set(agentManager.sessions.map(\.id))
         return viewModel.pendingPermissions.filter { !activeSessionIds.contains($0.sessionId) }
@@ -347,28 +377,52 @@ struct IslandView: View {
     }
 
     private var expandedContentBody: some View {
-        VStack(spacing: 4) {
-            Spacer().frame(height: topReservedSpace)
+        let tabs = pendingTabs
+        let selectedId = viewModel.selectedPendingRequestId ?? tabs.first?.id ?? ""
+        return VStack(spacing: 4) {
+            Spacer().frame(height: topReservedSpace + Self.extraTopClearance)
 
-            // Orphan permission banners: requests whose sessionId doesn't match any
-            // active session are rendered at the top so they're not lost. Kept
-            // OUTSIDE the ScrollView so they stay pinned and can't be scrolled
-            // away — they're a critical fallback interaction.
-            ForEach(orphanPermissions) { req in
-                orphanPermissionBanner(req)
-            }
-
-            if agentManager.sessions.isEmpty && viewModel.pendingPermissions.isEmpty && viewModel.pendingAsks.isEmpty {
-                emptyState
-            } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(spacing: 4) {
-                        ForEach(agentManager.sessions) { session in
-                            SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+            if tabs.count >= 2 {
+                // Queue mode: one request at a time, the rest reachable as tabs.
+                // The selected request keeps its full SessionCard because its row
+                // button is the only jump-back affordance — a bare banner has no
+                // way back to the terminal.
+                PendingTabStrip(
+                    items: tabs,
+                    selectedId: selectedId,
+                    onSelect: { newId in
+                        withAnimation(NotchWindowViewModel.expandAnimation) {
+                            viewModel.selectedPendingRequestId = newId
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                )
+                .padding(.bottom, 2)
+
+                if let tab = tabs.first(where: { $0.id == selectedId }) {
+                    PendingTabCard(
+                        tab: tab,
+                        sessions: agentManager.sessions,
+                        viewModel: viewModel,
+                        agentManager: agentManager,
+                        interactive: true
+                    )
+                }
+
+                // Sessions already represented by a tab are not repeated below.
+                sessionList(excludingSessionIds: Set(tabs.map(\.sessionId)))
+            } else {
+                // Orphan permission banners: requests whose sessionId doesn't match any
+                // active session are rendered at the top so they're not lost. Kept
+                // OUTSIDE the ScrollView so they stay pinned and can't be scrolled
+                // away — they're a critical fallback interaction.
+                ForEach(orphanPermissions) { req in
+                    orphanPermissionBanner(req)
+                }
+
+                if agentManager.sessions.isEmpty && viewModel.pendingPermissions.isEmpty && viewModel.pendingAsks.isEmpty {
+                    emptyState
+                } else {
+                    sessionList(excludingSessionIds: [])
                 }
             }
         }
@@ -838,34 +892,64 @@ struct ExpandedSizingView: View {
     let pendingPermissionsCount: Int
     let pendingAsksCount: Int
     let topReservedSpace: CGFloat
+    let selectedPendingTabId: String?
     @ObservedObject var viewModel: NotchWindowViewModel
     let agentManager: AgentManager
 
     var body: some View {
-        VStack(spacing: 4) {
-            Spacer().frame(height: topReservedSpace)
-            ForEach(orphans) { req in
-                PermissionBannerView(
-                    request: req,
-                    onAllow: { },
-                    onAllowAlways: { },
-                    onDeny: { }
-                )
-            }
-            if sessions.isEmpty && pendingPermissionsCount == 0 && pendingAsksCount == 0 {
-                VStack(spacing: 12) {
-                    Text("🏝").font(.system(size: 32))
-                    Text("No active agents")
-                        .font(.system(size: 13, weight: .medium, design: .monospaced))
-                    Text("Start Claude Code or Codex CLI\nto see sessions here")
-                        .font(.system(size: 11, design: .monospaced))
-                        .multilineTextAlignment(.center)
+        let tabs = pendingTabItems(
+            permissions: viewModel.pendingPermissions,
+            asks: viewModel.pendingAsks,
+            sessions: sessions
+        )
+        let selectedId = selectedPendingTabId ?? tabs.first?.id ?? ""
+        let tabbedSessions = Set(tabs.map(\.sessionId))
+        return VStack(spacing: 4) {
+            Spacer().frame(height: topReservedSpace + IslandView.extraTopClearance)
+
+            if tabs.count >= 2 {
+                // Mirrors the visible queue mode exactly — same strip, same card,
+                // same exclusions. Any divergence shows up as a clipped card.
+                PendingTabStrip(items: tabs, selectedId: selectedId, onSelect: { _ in })
+                    .padding(.bottom, 2)
+
+                if let tab = tabs.first(where: { $0.id == selectedId }) {
+                    PendingTabCard(
+                        tab: tab,
+                        sessions: sessions,
+                        viewModel: viewModel,
+                        agentManager: agentManager,
+                        interactive: false
+                    )
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            } else {
-                ForEach(sessions) { session in
+
+                ForEach(sessions.filter { !tabbedSessions.contains($0.id) }) { session in
                     SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
+                }
+            } else {
+                ForEach(orphans) { req in
+                    PermissionBannerView(
+                        request: req,
+                        onAllow: { },
+                        onAllowAlways: { },
+                        onDeny: { }
+                    )
+                }
+                if sessions.isEmpty && pendingPermissionsCount == 0 && pendingAsksCount == 0 {
+                    VStack(spacing: 12) {
+                        Text("🏝").font(.system(size: 32))
+                        Text("No active agents")
+                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        Text("Start Claude Code or Codex CLI\nto see sessions here")
+                            .font(.system(size: 11, design: .monospaced))
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                } else {
+                    ForEach(sessions) { session in
+                        SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
+                    }
                 }
             }
         }
@@ -947,6 +1031,202 @@ struct SessionCard: View {
                 .stroke(hasAttentionCard ? Color.white.opacity(0.15) : Color.clear, lineWidth: 1)
         )
         .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Pending Tabs (queue tab strip)
+
+/// One entry in the queue tab strip.
+///
+/// Permission requests and ask requests are different types with different
+/// fields, but the strip only needs to answer "which session, which platform,
+/// what do I call it" — so both collapse into this shape.
+struct PendingTabItem: Identifiable {
+    enum Kind { case permission, ask }
+    let id: String
+    let kind: Kind
+    let sessionId: String
+    let agentType: AgentType
+    let title: String
+}
+
+/// Builds the ordered tab list.
+///
+/// Order is arrival order: both `pendingPermissions` and `pendingAsks` are
+/// append-only arrays, so preserving their order means appending and answering
+/// behaves like a FIFO queue. Permissions come before asks because there is no
+/// cross-array timestamp to sort by (`createdAt` never leaves HookServer).
+///
+/// Title resolution: the session's `taskName` is authoritative (it is the same
+/// string the session row shows). Permission requests can fall back to the last
+/// path component of `cwd`; ask requests carry no directory at all, so they fall
+/// back to a fixed label — see the Q7 decision.
+func pendingTabItems(
+    permissions: [PermissionRequest],
+    asks: [AskRequest],
+    sessions: [AgentSession]
+) -> [PendingTabItem] {
+    var sessionsById: [String: AgentSession] = [:]
+    for session in sessions where sessionsById[session.id] == nil {
+        sessionsById[session.id] = session
+    }
+
+    var items: [PendingTabItem] = []
+    items.reserveCapacity(permissions.count + asks.count)
+
+    for request in permissions {
+        let session = sessionsById[request.sessionId]
+        let fallback: String
+        if request.cwd.isEmpty {
+            fallback = "\(request.agentDisplayName) · \(request.toolName)"
+        } else {
+            fallback = (request.cwd as NSString).lastPathComponent
+        }
+        items.append(PendingTabItem(
+            id: request.id,
+            kind: .permission,
+            sessionId: request.sessionId,
+            agentType: session?.agentType ?? (request.origin == .codebuddy ? .codebuddy : .claudeCode),
+            title: session?.taskName ?? fallback
+        ))
+    }
+
+    for ask in asks {
+        let session = sessionsById[ask.sessionId]
+        items.append(PendingTabItem(
+            id: ask.id,
+            kind: .ask,
+            sessionId: ask.sessionId,
+            agentType: session?.agentType ?? .claudeCode,
+            title: session?.taskName ?? "Question"
+        ))
+    }
+
+    return items
+}
+
+/// The card for one queue tab.
+///
+/// Shared by the live panel (`interactive: true`) and `ExpandedSizingView`
+/// (`interactive: false`) so the two can never drift in height — the window is
+/// sized from the mirror, so a mismatch would clip the card on screen.
+struct PendingTabCard: View {
+    let tab: PendingTabItem
+    let sessions: [AgentSession]
+    @ObservedObject var viewModel: NotchWindowViewModel
+    @ObservedObject var agentManager: AgentManager
+    let interactive: Bool
+
+    var body: some View {
+        if let session = sessions.first(where: { $0.id == tab.sessionId }) {
+            SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
+        } else if let perm = viewModel.pendingPermissions.first(where: { $0.id == tab.id }) {
+            PermissionBannerView(
+                request: perm,
+                onAllow: { if interactive { viewModel.allowPermission(perm.id) } },
+                onAllowAlways: { if interactive { viewModel.allowPermissionAlways(perm.id) } },
+                onDeny: { if interactive { viewModel.denyPermission(perm.id) } },
+                onCancel: cancelAction(perm.id)
+            )
+        } else if let ask = viewModel.pendingAsks.first(where: { $0.id == tab.id }) {
+            AskCardSwiftUI(
+                question: ask.question,
+                options: ask.options,
+                onSelect: { label in if interactive { viewModel.answerAsk(ask.id, answer: label) } },
+                onCancel: cancelAskAction(ask.id)
+            )
+        }
+    }
+
+    private func cancelAction(_ id: String) -> (() -> Void)? {
+        interactive ? { viewModel.cancelPermission(id) } : nil
+    }
+
+    private func cancelAskAction(_ id: String) -> (() -> Void)? {
+        interactive ? { viewModel.cancelAsk(id) } : nil
+    }
+}
+
+/// The queue tab strip itself.
+///
+/// Width is content-sized with a 88–176 clamp rather than a fixed slot: project
+/// names vary in length and a fixed slot leaves short names looking like empty
+/// cells. Overflow relies on the enclosing horizontal ScrollView, which is the
+/// native trackpad gesture on macOS — no custom gesture recognizer.
+///
+/// The selected fill is an explicit RGB value on purpose. macOS 15's compositor
+/// rasterises low-alpha white over black to fully transparent at this size, which
+/// is why `TagBadge` also hard-codes `Color(red: 0.19, ...)` instead of
+/// `Color.white.opacity(0.08)` (see TagBadge.swift).
+struct PendingTabStrip: View {
+    let items: [PendingTabItem]
+    let selectedId: String?
+    let onSelect: (String) -> Void
+
+    private static let selectedFill = Color(red: 0.19, green: 0.19, blue: 0.21)
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(items) { item in
+                    Button {
+                        onSelect(item.id)
+                    } label: {
+                        tabLabel(for: item)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(height: 32)
+    }
+
+    private func tabLabel(for item: PendingTabItem) -> some View {
+        let isSelected = item.id == selectedId
+        return HStack(spacing: 6) {
+            sprite(item.agentType)
+
+            Text(displayTitle(item.title))
+                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                .foregroundColor(isSelected ? .white : Color.white.opacity(0.55))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .frame(minWidth: 88, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Self.selectedFill : Color.clear)
+        )
+        .contentShape(Rectangle())
+    }
+
+    /// Titles are truncated here rather than by a `frame(maxWidth:)` on the
+    /// `Text`. Inside a horizontal ScrollView a flexible max width resolves to
+    /// that maximum, so every tab would render at 176pt — measured in the real
+    /// panel: a 6-character project name filled the same width as a 20-character
+    /// one, and four tabs already overflowed.
+    private func displayTitle(_ title: String) -> String {
+        title.count > 16 ? String(title.prefix(16)) + "…" : title
+    }
+
+    /// Reuses the platform sprites from `AgentRowView` — they are already
+    /// non-private and sized for a 16pt slot, so no new icon set is needed.
+    @ViewBuilder
+    private func sprite(_ type: AgentType) -> some View {
+        Group {
+            switch type {
+            case .claudeCode:
+                ClaudePixelChar(isAnimating: false)
+            case .codex:
+                CodexPixelChar(isAnimating: false)
+            case .codebuddy:
+                CodeBuddyPixelChar(isAnimating: false)
+            }
+        }
+        .scaleEffect(0.8)
+        .frame(width: 13, height: 13)
     }
 }
 
@@ -1098,10 +1378,12 @@ extension NotchWindowViewModel {
     func cancelPermission(_ id: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            let fallback = self.pendingSelectionFallback()
             withAnimation(Self.expandAnimation) {
                 self.pendingPermissions.removeAll { $0.id == id }
             }
             HookServer.shared.cancelPermission(requestId: id)
+            self.reconcileSelection(preferredFallback: fallback)
             self.onStateChange?(self.isExpanded)
         }
     }
