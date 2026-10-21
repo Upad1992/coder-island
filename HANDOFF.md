@@ -151,6 +151,12 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
     转录兜底三处共用）；`NoticeCard.toolUseId` 让撤卡按 `tool_use_id` 精确匹配，
     无 id 的兜底卡才退回按会话撤
   - `Notification` 路径保留为兜底（payload 不带 `questions` 或条目缺失时仍能出卡）
+- **队列 #2–#4（一次性改同一处样式）**
+  - `AskCardSwiftUI.onOpenTerminal`：只读卡整卡可点（跳回终端），选项改用 `ReadOnlyOptionRow`
+    （无序号、无 hover、显式 RGB 底色）
+  - 权限卡 `×` 的 tooltip 按 `PermissionOrigin` 分叉，不再用同一句话描述两种后果
+  - `NotchWindowViewModel.retiringRequestIds` + `retireFadeDuration = 0.45`：作废的卡先变暗并显示
+    「Closed」角标再移除；**作答仍是立即移除**，淡出只用于用户没触发的那种结束
 
 ## 6. 已知缺口（别当 bug 重报）
 
@@ -202,9 +208,9 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 | # | 任务 | 状态 | 关键点 |
 |---|---|---|---|
 | 1 | **CodeBuddy 提问卡改用 `PreToolUse` 作来源** | ✅ 2026-10-22 | 已改为 `event-cb` + `QuestionFields`；合成事件验证过建卡与按 `tool_use_id` 精确撤卡，**真实链路待下一次 CodeBuddy 提问时确认** |
-| 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ⬜ 下一个 | 现状两者外观一样，用户以为点击在提交；候选：选项不编号 / 整卡一个动作 / 标注「跳回终端」 |
-| 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ⬜ | tooltip 在 Claude 上是错的（终端那份本来就在） |
-| 4 | SRS 6.3：作废时的轻量反馈 | ⬜ | 先变灰/显「已关闭」再移除，不加音效 |
+| 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ✅ 2026-10-22 | 走「整卡一个动作」：只读卡选项无序号、无 hover、整卡点=跳回终端；截图已验 |
+| 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ✅ 2026-10-22 | tooltip 按平台分叉：Claude 说「只是隐藏，终端那份还开着」，CodeBuddy 说「关掉后终端才弹」 |
+| 4 | SRS 6.3：作废时的轻量反馈 | ✅ 2026-10-22 | `retiringRequestIds` + 0.45s：变暗 + 右上「Closed」角标后移除；截图只抓到变暗那一帧，角标与它同一个 modifier |
 | 5 | 真实双调用并发验收 | ⬜ 需切权限模式 | 本机 `permissions.defaultMode=auto`，长命令被放行，造不出「一个被门挡、另一个在跑」 |
 | 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
 | 7 | 阶段 7：CodeArts CLI 调研 | ⬜ 纯只读 | 机器上是 `CodeArts Agent.app`（GUI），`codearts` 是带 AK/SK 的 shell function |
