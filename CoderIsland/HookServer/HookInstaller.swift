@@ -68,16 +68,20 @@ class HookInstaller {
             .appendingPathComponent(".codebuddy/settings.json")
     }
 
-    /// CodeBuddy lifecycle events we subscribe to. Deliberately excludes
-    /// `PreToolUse`: that hook runs synchronously before *every* tool call, so
-    /// mounting it is the one way this app could slow CodeBuddy's tool path
-    /// down. `PostToolUse` carries the same "what just ran" information one
-    /// step later, which is enough for the row subtitle and for dismissing a
-    /// card the user answered in the terminal.
+    /// CodeBuddy lifecycle events we subscribe to. Deliberately excludes the
+    /// whole of `PreToolUse`: that hook runs synchronously before *every* tool
+    /// call, so mounting it broadly is the one way this app could slow
+    /// CodeBuddy's tool path down. `PostToolUse` carries the same "what just
+    /// ran" information one step later. A single-tool `AskUserQuestion` entry
+    /// is added separately (see `mergingCodeBuddyHooks`) because questions never
+    /// reach PermissionRequest on this platform and would otherwise be invisible.
     static let codebuddyEventHookNames: [String] = [
         "UserPromptSubmit",
         "Stop",
         "PostToolUse",
+        // Fires the moment the CLI needs the user. This is what a hand-written
+        // bark script on this machine used to get the popup timing right.
+        "Notification",
     ]
 
     private init() {}
@@ -590,6 +594,15 @@ class HookInstaller {
             entries.append(["hooks": [eventHook]])
             hooks[key] = entries
         }
+
+        // AskUserQuestion never reaches PermissionRequest on CodeBuddy, so
+        // without this the notch cannot see a question at all. The matcher
+        // narrows the hook to that one tool — the reason PreToolUse is excluded
+        // everywhere else is its cost on every call, which does not apply here.
+        var preToolEntries = hooks["PreToolUse"] as? [[String: Any]] ?? []
+        preToolEntries.removeAll { isCoderIslandEntry($0) }
+        preToolEntries.append(["matcher": "AskUserQuestion", "hooks": [eventHook]])
+        hooks["PreToolUse"] = preToolEntries
 
         return hooks
     }

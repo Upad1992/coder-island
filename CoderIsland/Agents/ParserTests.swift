@@ -812,9 +812,16 @@ enum ParserTests {
                 note: "the bark phone-notification hooks share the same file and must survive"
             ) {
                 let barkCommand = "bash ~/.codebuddy/scripts/notify-phone.sh arm"
+                let barkCancelCommand = "bash ~/.codebuddy/scripts/notify-phone.sh cancel"
                 let hookEntry: [String: Any] = ["type": "command", "command": barkCommand]
                 let barkEntry: [String: Any] = ["matcher": "", "hooks": [hookEntry]]
-                let existing: [String: Any] = ["Notification": [barkEntry]]
+                let existing: [String: Any] = [
+                    "Notification": [barkEntry],
+                    "PreToolUse": [[
+                        "matcher": "",
+                        "hooks": [["type": "command", "command": barkCancelCommand] as [String: Any]],
+                    ]],
+                ]
 
                 let merged = HookInstaller.mergingCodeBuddyHooks(
                     into: existing,
@@ -822,12 +829,20 @@ enum ParserTests {
                     eventCommand: "/x/coder-island-event"
                 )
                 let notificationEntries = merged["Notification"] as? [[String: Any]] ?? []
+                let preToolEntries = merged["PreToolUse"] as? [[String: Any]] ?? []
                 let permissionEntries = merged["PermissionRequest"] as? [[String: Any]] ?? []
                 let preserved = (notificationEntries.first?["hooks"] as? [[String: Any]])?
                     .first?["command"] as? String
+                let preservedPreTool = (preToolEntries.first?["hooks"] as? [[String: Any]])?
+                    .first?["command"] as? String
 
-                return notificationEntries.count == 1
+                // Ours is added for both events; the user's entries must stay first
+                // and untouched — they share the same file.
+                return notificationEntries.count == 2
                     && preserved == barkCommand
+                    && preToolEntries.count == 2
+                    && preservedPreTool == barkCancelCommand
+                    && preToolEntries.last?["matcher"] as? String == "AskUserQuestion"
                     && permissionEntries.count == 1
                     && HookInstaller.isCoderIslandEntry(permissionEntries[0])
             },
