@@ -7,7 +7,7 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；`stable` 停在 `v0.2-codebuddy`（阶段 2 验收点），**尚未合并阶段 4**
+- 开发分支 `feat/multi-agent-notch`；`stable` 已合并阶段 4 并打 tag **`v0.3-tabs`**（上一站是 `v0.2-codebuddy`）
 - **阶段 0 / 1 / 2 / 4 完成并经用户真机验收**；阶段 3 仍未开始
 - 阶段 4 收尾提交：`dcc7996 feat(notch): 多请求排队标签栏与左邻回退`
 - 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
