@@ -54,6 +54,25 @@ Trae 的能力矩阵只有两项：**完成通知 + 跳回**，没有原地审�
   答案能回传；但 rules 是软约束，模型可能不遵守，且未做任何验证。
 - **只轮询 snapshot（选定）**：零外部依赖、零权限、已在用户真实任务上验证配对稳定。
 
+## 实现（2026-10-21 落地）
+
+- `AgentManager.scanTraeSessions()` 复用现有自适应扫描 timer（活跃 1s / 空闲 3s），读
+  `snapshot/*/v2/.git/refs/tags/`，用 `before`/`after` 配对判状态，`completionMarker = turnId`。
+- 合并层给 Trae 开了一个例外：Trae 没有 hook，轮询是唯一真相，所以允许 `.justFinished → .running`，
+  否则第二轮完成不会响。唯一保留的拦截是「用户已确认的 marker 不再复活」。
+- 项目名链路：`sessionId` → `sessionLocalProjectId`（只能从
+  `logs/<run>/window1/renderer.log` 的 `[Handoff] stage=entry_state_evaluated payload=` 行拿到）
+  → `sandbox/<projectId>.json` 的 `dir_type == "workspace"`。任一级缺失就降级成 `Trae`，
+  不影响通知本身。
+- 生命周期窗口：`running` 只在最近 30 分钟有 tag 活动时显示（挡掉崩溃或休眠留下的僵尸会话）；
+  已结束的会话停留 10 分钟后从列表移除。
+- 跳回零代码：`terminalApp = "Trae CN"` 命中 `jumpToTerminal` 的通用 `app.activate` 分支。
+- 图标暂借 `CodeBuddyPixelChar` 并用品牌紫染色区分，专用像素角色待单独设计
+  （`AgentRowView` / `NotchView` 里都留了 `TODO(trae)`）。
+
+一条实测补充：Trae 自己的「叮叮」两声是**审批提醒**音效，既不是完成提醒、也不进通知中心。
+所以「刘海响了而 Trae 没响」是常态，正是这个工具的价值；反过来 Trae 响审批时我们不会响。
+
 ## Consequences
 
 - 轮询只能回答「这一轮结束了吗」，回答不了「它是在跑还是在等你」。Trae 抛出

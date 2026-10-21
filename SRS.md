@@ -589,10 +589,10 @@
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 5.1 | 调研 Trae 通知机制，确定弹卡触发源 | — | 确认如何监听 Trae 的需要交互事件 |
-| 5.2 | 实现 Trae 弹卡 | HookServer.swift + AgentManager.swift | Trae 需要交互时刘海弹卡 |
-| 5.3 | 实现 Trae 跳转（激活 Trae.app 窗口） | AgentStatus.swift | 点跳回激活 Trae 窗口 |
-| 5.4 | 实测 Trae 就地审批是否可用，不可用则通过开关关闭 | — | 有 bug 时开关可关 |
+| 5.1 | ✅ 已完成 | — | 结论见 `docs/adr/0004-trae-cn-completion-only.md`：IDE Agent 模式不执行 hooks、不投递系统通知，唯一信号是快照 git tag |
+| 5.2 | ✅ **已完成**：实现 Trae 弹卡（语义是一轮结束，不是权限确认） | AgentManager.swift + AgentStatus.swift | ✅ 真机验收：running → justFinished 响铃、第二轮能再次触发、项目名从 sandbox 授权反查 |
+| 5.3 | ✅ **无需改代码**：`terminalApp = "Trae CN"` 走通用 `app.activate` 分支 | AgentStatus.swift | ✅ 真机点击激活 Trae 窗口 |
+| 5.4 | ✅ 已确认无对象：`manual_approval` 下 `rm -rf` 都不弹审批框 | — | 能力矩阵对 Trae 只给 notify + jump，Approve 开关按上限禁用 |
 
 ### 阶段 6：视觉调整（P2，最后做）
 

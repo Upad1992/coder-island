@@ -104,8 +104,22 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - 能力不支持的开关是 disabled 而不是隐藏，方便横向对比
 - **Trae 还没进 `AgentType`**：阶段 5 加 case 时同时在 `capabilities` 里补 `[.notify, .jump]`
 
-阶段 4（排队标签栏）：
-- `NotchView.swift`：`PendingTabItem` / `pendingTabItems(...)` / `PendingTabStrip` / `PendingTabCard`；
+阶段 5（Trae CN，只做「一轮结束」）：
+- `AgentType.trae` + `capabilities = [.notify, .jump]`；`SettingsView` 的矩阵现在是四行
+- `AgentManager.scanTraeSessions()` 每轮读 `snapshot/*/v2/.git/refs/tags/`，
+  `before-chat-turn` 有而 `after-chat-turn` 无 → running；`after` 出现 → justFinished，
+  `completionMarker = turnId`
+- **合并层的 Trae 例外**：允许 `.justFinished → .running`（Trae 无 hook，轮询是唯一真相），
+  否则第二轮完成不会响；仍拦截「已确认 marker 复活」
+- 项目名：`sessionId → sessionLocalProjectId`（来自 `logs/<run>/window1/renderer.log` 的
+  `[Handoff] stage=entry_state_evaluated payload=`）→ `sandbox/<projectId>.json` 的 workspace；
+  任一级缺失降级成 `Trae`
+- 窗口：running 只在 30 分钟内有活动时显示；结束后 10 分钟从列表移除
+- 跳回零代码（`terminalApp = "Trae CN"` 走通用 activate）；图标暂借 CodeBuddy 像素角色 + 品牌紫染色，
+  `TODO(trae)` 标记了六处待换专用角色
+- **未做**：Trae 的 AskUserQuestion 等用户时抓不到（ADR 0004 已写明），原位审批不存在
+
+阶段 4（排队标签栏）：- `NotchView.swift`：`PendingTabItem` / `pendingTabItems(...)` / `PendingTabStrip` / `PendingTabCard`；
   `expandedContentBody` 在 `pendingTabs.count >= 2` 时切标签态；`IslandView.extraTopClearance = 8`
 - `NotchWindow.swift`：`selectedPendingRequestId`（带 `didSet` 重新测高）、`pendingSelectionFallback()`、
   `reconcileSelection(preferredFallback:)`、`expirePendingRequest(id:)`；`ExpandedSizingView` 多一个 `selectedPendingTabId`
