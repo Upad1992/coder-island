@@ -154,15 +154,14 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - **用户在终端里点拒绝时没有信号**：工具不执行 → 没有 `PostToolUse` → 卡等到 TTL
 - **按 Esc 中断后卡片会滞留到 TTL**：实测 CLI 的 `interrupt` 分支**不杀** hook 子进程，
   那条 socket 仍活着，我们无从得知 turn 已放弃
-- **活会话被套上死会话的对话文件**：**已修（`59e93b2`）**，但只对新数据生效。
-  成因：`AgentManager.swift` 在「该目录只剩一个活进程」时用**该目录里最新的 jsonl** 当它的会话 id，
-  死进程留下的 jsonl 往往最新，于是活进程被绑到死对话上，行永远停在 `Waiting for answer`。
-  修法：hook 上报 `(conversationId, $PPID)` 时记录归属并持久化到
-  `~/.coder-island/cache/conversation-owners.json`；挑文件时排除归属**另一个进程**的转录
-  （不论该进程是否还活着——死进程的最新文件正是最会诱捕人的那个）。无归属信息时仍取最新。
-  残留：**这一次**那个已经绑错的行不会自愈，因为映射是在功能上线后才开始记录的，
-  5503 的归属从未被记录。它会在两种情况下消失：在该会话里产生新的 hook 事件（它的转录变成最新），
-  或那个进程退出（会话文件被删）
+- **活会话被套上死会话的对话文件**：**已修（`59e93b2` → `b35600e`）**。
+  成因：`/clear` 后 session file 仍带旧 id，代码用「该目录里最新的 jsonl」当新会话，
+  而死进程留下的转录往往最新，于是活进程的行显示的是别人的对话——包括一条永远没有结果的
+  AskUserQuestion，看起来像「行一直挂着不消失」。
+  最终修法：**删掉这个猜测**。会话 id 只认 hook 上报的 `(conversationId, $PPID)`
+  （持久化在 `~/.coder-island/cache/conversation-owners.json`，带时间戳，同一 pid 取最后一次），
+  没有上报就用 session file 里的 id。代价：hooks 未安装/未触发的会话在 `/clear` 之后
+  行 id 不会自动跟随，但卡片路径本来就依赖 hooks，可接受。
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 1 条）
 - **Trae 的「等用户回答」抓不到**：AskUserQuestion 抛出时 turn 已闭合，看起来与「已完成」一样，
   所以卡片文案必须中性（「这一轮结束了」），不能写「已完成」
