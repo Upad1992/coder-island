@@ -154,16 +154,15 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - **用户在终端里点拒绝时没有信号**：工具不执行 → 没有 `PostToolUse` → 卡等到 TTL
 - **按 Esc 中断后卡片会滞留到 TTL**：实测 CLI 的 `interrupt` 分支**不杀** hook 子进程，
   那条 socket 仍活着，我们无从得知 turn 已放弃
-- **活会话被套上死会话的对话文件**（2026-10-21 发现，与本轮改动无关）：同一目录先后跑过多个
-  agent 时，`AgentManager.swift:652-654` 在「该目录只剩一个活进程」的情况下用**该目录里最新的
-  jsonl** 当它的会话 id。后死掉那个进程留下的 jsonl 往往最新，于是活进程被绑到死对话上：
-  行永远停在 `Waiting for answer`，因为那条 jsonl 尾部是没有结果的 AskUserQuestion，
-  解析器每秒重算一次同一个结论（`status-trace.log` 里可复现）。
-  实证据：`~/.claude/sessions/83862.json` 的 pid 83862 仍活着、cwd `~/Downloads`，
-  而它被算出 id=`5aad58a1`，属于已死的 pid 5503。
-  这是 SRS 7.4「同目录多 agent + `/clear`」在**会话行**上的残留；卡片侧已由 pid 兜底修好，
-  行侧没有。可用的精确修法是复用 hook 上报的 `(conversationId → agentPid)` 正向映射，
-  不要再用「最新 jsonl」猜
+- **活会话被套上死会话的对话文件**：**已修（`59e93b2`）**，但只对新数据生效。
+  成因：`AgentManager.swift` 在「该目录只剩一个活进程」时用**该目录里最新的 jsonl** 当它的会话 id，
+  死进程留下的 jsonl 往往最新，于是活进程被绑到死对话上，行永远停在 `Waiting for answer`。
+  修法：hook 上报 `(conversationId, $PPID)` 时记录归属并持久化到
+  `~/.coder-island/cache/conversation-owners.json`；挑文件时排除归属**另一个进程**的转录
+  （不论该进程是否还活着——死进程的最新文件正是最会诱捕人的那个）。无归属信息时仍取最新。
+  残留：**这一次**那个已经绑错的行不会自愈，因为映射是在功能上线后才开始记录的，
+  5503 的归属从未被记录。它会在两种情况下消失：在该会话里产生新的 hook 事件（它的转录变成最新），
+  或那个进程退出（会话文件被删）
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 1 条）
 - **Trae 的「等用户回答」抓不到**：AskUserQuestion 抛出时 turn 已闭合，看起来与「已完成」一样，
   所以卡片文案必须中性（「这一轮结束了」），不能写「已完成」
