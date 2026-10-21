@@ -154,6 +154,11 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - **用户在终端里点拒绝时没有信号**：工具不执行 → 没有 `PostToolUse` → 卡等到 TTL
 - **按 Esc 中断后卡片会滞留到 TTL**：实测 CLI 的 `interrupt` 分支**不杀** hook 子进程，
   那条 socket 仍活着，我们无从得知 turn 已放弃
+- **死会话不从列表移除**（2026-10-21 发现，与本轮改动无关）：`AgentManager.swift:631-633`
+  只对「有 pid 的 session 文件」做存活检查并删除；从 jsonl 发现的那条路径没有等价检查。
+  于是关掉终端后，行还在、状态停在 `Waiting for answer`——因为 jsonl 里那条 AskUserQuestion
+  没有结果，解析器每秒都会重新得出同一个 `waiting`（`status-trace.log` 里可复现）。
+  以前卡片和行一起被撤所以看不出来，现在卡撤干净了，行留下就显形了
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 1 条）
 - **Trae 的「等用户回答」抓不到**：AskUserQuestion 抛出时 turn 已闭合，看起来与「已完成」一样，
   所以卡片文案必须中性（「这一轮结束了」），不能写「已完成」
@@ -229,11 +234,11 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 2. **真实双调用并发**：SKIP。本机 `permissions.defaultMode=auto`，长命令被直接放行，
    造不出「一个被门挡、另一个在跑」。要验需先切回默认权限模式，代价是可能两条同时弹权限
    （那时按 §3 应判「无法构造」）。
-3. **关终端后卡片 ≤10s 消失**：**未做**。用户 2026-10-21 试过一次但只开了终端和 CodeBuddy
-   就关掉，没有发出任何请求，因此没有卡片 —— 无可观察对象。这条要验的其实是「关闭终端会不会
-   连带杀掉 hook 子进程」：先让 agent 请求一条需要权限的命令把卡造出来、不点它，再关窗口，
-   10 秒内应出现 `Retire ... reason=peer-gone`。`peer-gone` 检测本身已被验证过（合成客户端
-   退出时触发），所以这条只剩进程树行为待确认。
+3. **关终端后卡片 ≤10s 消失**：**已验（2026-10-21）**。`13:57:06 AskUserQuestion` 造卡 →
+   关掉终端 → `13:57:32 Retire id=71626FA4 reason=peer-gone age=25s`。卡片撤掉，机制成立。
+   注意 `age` 是从建卡算起，不是从关窗算起。
+   **但它暴露了一个独立问题**：那个会话的**行**还留在列表里（紧凑条上的橙色图标），状态停在
+   `Waiting for answer`。见 §6「死会话不移除」。
 4. **CodeBuddy 的同等并发测试**：押后到日常使用中观察。真实使用里遇到「另一个调用完成时
    卡还在」就记一笔；若卡被撤了，取 `hook-ingress.log` 当时的 `Retire` 行。
 5. ~~探针：卡片挂着时终端里有无原生对话框~~ → **已验：有，两者同时存在**（ADR 0006
