@@ -7,8 +7,10 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；HEAD = `dd5f998`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
+- 开发分支 `feat/multi-agent-notch`；`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交都还没合并进去
   （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
+- 精确 HEAD 用 `git log -1` 查（本文件自己也是提交，写死哈希必然落后一次）。
+  本会话的实质提交是 `0320e4e fix(cards)` 与 `dd5f998 docs(adr)`，之后只有改本文件的提交
 - 本会话新增提交（按时间）：
   `4a42789 fix(views)` 文案修复 · `418c5ad docs(spec)` 设计/文案文档 · `73deff6 fix(ax)` 辅助功能按需请求 ·
   `93b1650 feat(hooks)` hook 上报 pid · `c824183 feat(session)` 会话身份 pid 兜底 · `d5cd5c8` 兜底对所有平台生效 ·
