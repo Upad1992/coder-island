@@ -7,11 +7,13 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；HEAD = `73deff6`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
+- 开发分支 `feat/multi-agent-notch`；HEAD = `c78f0c9`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
   （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
-- 本会话新增提交：`4a42789 fix(views)` 文案修复、`418c5ad docs(spec)` 设计与文案文档、
-  `73deff6 fix(ax)` 辅助功能改为按需请求
-- **阶段 0–5 全部完成并经用户真机验收**；阶段 6（视觉）三项都已押后，阶段 7（CodeArts）待办
+- 本会话新增提交（按时间）：
+  `4a42789 fix(views)` 文案修复 · `418c5ad docs(spec)` 设计/文案文档 · `73deff6 fix(ax)` 辅助功能按需请求 ·
+  `93b1650 feat(hooks)` hook 上报 pid · `c824183 feat(session)` 会话身份 pid 兜底 · `d5cd5c8` 兜底对所有平台生效 ·
+  `68d572b fix(session)` pid 歧义时不兜底 · `c78f0c9 feat(ask)` 多选题可勾选并提交
+- **阶段 0–5 完成并验收**；SRS 7.4（`/clear` 后会话身份）已修并经 Claude Code 初测通过；阶段 6（视觉）三项押后，阶段 7（CodeArts）待办
 - 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
 - 本机：macOS 15.8.1、Xcode 16.4、Swift 语言模式 5.0
 
@@ -174,11 +176,40 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
    2026-10-21 实机确认：重装后启动不再弹窗（用户复述「这次确实没有」）。
    注意：**iTerm2 / Terminal 走 AppleScript，根本不需要这个权限**。
 
-## 8. 下一步：等用户提交互问题
+## 8. 下一步：任务队列（按顺序）
 
-**新会话从这里接手。当前没有进行中的任务**——上一项（阶段 6.1 提取 + 文案盘点）已收尾并提交，
-app 已换上最新构建。下一项取决于用户：他会用一段时间后指出「哪里难用 / UI 交互哪里不好」，
-那时按他提的具体问题改，不要重新翻设计规格表自己发挥。
+**新会话从这里接手。** 上一轮的产物都已提交、app 已装最新构建。按下面顺序做，不要跳：
+
+| # | 任务 | 状态 | 关键点 |
+|---|---|---|---|
+| 1 | **修「无关事件撤卡」** | ⬜ 下一轮指定任务 | 见下方专节，这是本会话新发现的坑 |
+| 2 | 多选卡点击验收 | ⬜ 待用户手点 | 合成点击被 TCC 挡，只能用户点 |
+| 3 | Claude Code `/clear` 验收 | 🟡 用户初测通过（「没问题好像」），待正式确认一遍 | 复述见 §8.1 |
+| 4 | CodeBuddy `/clear` 验收 | ⬜ 可选 | 至今没有证据表明它会出现同样的身份错配 |
+| 5 | 阶段 7.1：CodeArts CLI 调研 | ⬜ | 纯只读，不需要用户 |
+| 6 | 用户提出的交互问题 | ⬜ 等反馈 | 视觉改动全部押后到这里 |
+
+### 8.0 下一轮任务：无关事件撤掉待决卡片
+
+**现象**：多选提问卡出现 4 秒后自己消失。
+
+**成因（measured，2026-10-21 实测）**：`AgentManager.swift:228-230` 把
+`PostToolUse` / `PostToolUseFailure` / `Stop` / `StopFailure` / `UserPromptSubmit`
+一律当作「用户已在终端答完」，回调 `onSessionPromptsResolved` → 撤掉该会话**全部**待决卡片。
+造卡后我跑了一条 Bash，它的 `PostToolUse` 把卡撤了。
+
+**真实影响**：提问等待期间只要有另一个工具调用完成（并行工具调用常见），卡就会消失。
+
+**不要用的修法**：加时间窗（只撤比事件更早创建的卡）**不解决问题**——被撤的卡本来就比事件早。
+
+**建议的修法**：换信号。用户在终端答完时，CLI 会解掉这个 hook 调用，我们那条 socket 连接随之断开——
+这是直接证据。现在的实现拿间接信号（「有别的工具完成了」）当直接证据用。
+落点：`HookServerSocket` 的连接生命周期 + `HookServer.pendingRequests` 的清理路径。
+
+### 8.1 Claude Code `/clear` 验收复述
+
+两个 Claude Code 在同一项目目录，其中一个 `/clear` 后触发权限请求：卡片仍落在它自己那一行，
+跳回正确，另一个 tab 的请求没有串台。用户 2026-10-21 初测通过。
 
 **2026-10-21 会话的裁定（重要，别按旧计划直接动手）**：
 
@@ -218,6 +249,6 @@ AK/SK 的 shell function；调研性质与阶段 5.1 同构。
 
 - `~/.codebuddy/settings.json`：我们的 4 条 hook + 用户自己的 bark 3 条，并存无重复
 - 原始备份：`/tmp/codebuddy-backups/20261020-224926/settings.json`（`/tmp` 重启即失效）
-- 已安装的 app = `73deff6` 的构建（原地 `ditto` 覆盖，含按需请求辅助功能），正在运行；回归 42/42
+- 已安装的 app = `c78f0c9` 的构建（原地 `ditto` 覆盖），正在运行；回归 **47/47**
 - 装完后实测 hook 链路正常：`hook-ingress.log` 尾部有安装后的 `PermissionRequest` 与 `PostToolUse` 记录
 - 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
