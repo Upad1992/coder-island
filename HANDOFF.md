@@ -85,11 +85,24 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 
 指针移动**不需要**权限；**合成点击需要**，见 §7 第 3 条。
 
-## 5. 阶段 2 / 4 的产物（别重做）
+## 5. 阶段 2 / 3 / 4 的产物（别重做）
 
 阶段 2（CodeBuddy）：`AgentType.codebuddy` + `CodeBuddyPixelChar`；`scanCodeBuddySessions()`；
 `HookInstaller` 合并写 `~/.codebuddy/settings.json`（`PermissionRequest` + 3 个事件 hook，故意不挂 `PreToolUse`）；
 卡片对 CodeBuddy 隐藏「允许且不再问」；跳转走现有 tty 链路，零代码。
+
+阶段 3（按平台能力开关）：
+- `AgentStatus.swift`：`AgentCapability`（notify / approve / jump）+ `AgentType.capabilities` 静态上限 +
+  `AgentCapabilitySettings`（`resolve` 是纯函数便于测试；`isEnabled` 语义 = 平台上限 ∩ 用户偏好，
+  所以手改 defaults 也无法给不支持该能力的平台开绿灯）
+- 开关存 `UserDefaults`，key 形如 `capability.<agent>.<capability>`；`AppDelegate` 启动时注册默认值
+  （不注册的话非 View 代码会读到 false）
+- 三个消费点：`HookServer.handleRequest`（notify 关 → 立即回 `{}`，agent 退回原生交互，不阻塞到 TTL）、
+  `PermissionView`（approve 关 → 隐藏三行按钮，改为一行说明）、`AgentStatus.jumpToTerminal`
+  （jump 关 → 直接 return；三个调用点一次覆盖）
+- 设置页 "Per-agent capabilities" 三行，**替换掉了** `monitorClaudeCode` / `monitorCodex` 两个死键
+- 能力不支持的开关是 disabled 而不是隐藏，方便横向对比
+- **Trae 还没进 `AgentType`**：阶段 5 加 case 时同时在 `capabilities` 里补 `[.notify, .jump]`
 
 阶段 4（排队标签栏）：
 - `NotchView.swift`：`PendingTabItem` / `pendingTabItems(...)` / `PendingTabStrip` / `PendingTabCard`；
@@ -123,7 +136,14 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 
 ## 8. 下一步
 
-**阶段 3（按平台能力开关）或阶段 5（Trae CN 适配）二选一**，仍然先问用户痛点。
+**阶段 3（按平台能力开关）进行中；Trae 的接入形态已定，见 `docs/adr/0004-trae-cn-completion-only.md`。**
+
+Trae 调研结论（2026-10-21，全 measured）：IDE Agent 模式**不执行 hooks**（四组配置全试过，
+动作确实执行但 hook 零调用）；**不投递系统通知**（通知中心无记录，只有自播音效）；
+**权限审批几乎不弹**（`manual_approval` 下 `rm -rf` 直接放行）。唯一可靠信号是
+`ModularData/ai-agent/snapshot/<id>/v2/.git/refs/tags/` 的明文 tag 配对
+（`before-chat-turn` / `after-chat-turn`），只能判「一轮结束」，判不了「在等你」。
+所以 Trae 的能力矩阵 = 完成通知 + 跳回，没有审批维度。
 
 阶段 3 的落点（已勘察，未动手）：
 - 全仓**不存在** `AgentType → 能力集合` 映射；能力判定散在 8 处表现层分支
@@ -132,7 +152,8 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - 「关掉弹卡」有三个可拦层：不装 hook（最彻底）/ `HookServer.handleRequest` 回空对象（语义等于「无决定」）/
   回调层（**不可行**，agent 会阻塞到 TTL）
 
-阶段 5 仍需先做：确认 Trae 的通知来源（`SRS.md` 阶段 5.1）。
+阶段 5.1（确认 Trae 通知来源）已完成，结论见 ADR 0004：只做「一轮结束」通知 + 跳回。
+`SRS.md` 阶段 5.2 里「Trae 需要交互时弹卡」的「交互」应理解为**一轮结束**，不是权限确认。
 
 ## 9. 环境状态（用户机器）
 

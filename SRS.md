@@ -577,7 +577,7 @@
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 3.1 | 设置里每个 Agent 可独立选：弹卡 / 就地审批 / 跳转 | SettingsView.swift + AgentManager.swift | 关掉 Trae 审批后，Trae 只弹卡+跳转 |
+| 3.1 | ✅ **已完成**：设置里每个 Agent 可独立选：弹卡 / 就地审批 / 跳转 | SettingsView.swift + AgentStatus.swift + HookServer.swift | ✅ 真机验收：关 Card 不弹卡且 agent 立即拿回「无决定」；关 Jump 后点会话行不跳转；Codex 的 Approve 按平台上限禁用。Trae 的 case 待阶段 5 加入 |
 
 ### 阶段 4：排队标签页 UI（P1）
 
