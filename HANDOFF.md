@@ -7,12 +7,13 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；HEAD = `c78f0c9`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
+- 开发分支 `feat/multi-agent-notch`；HEAD = `0320e4e`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
   （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
 - 本会话新增提交（按时间）：
   `4a42789 fix(views)` 文案修复 · `418c5ad docs(spec)` 设计/文案文档 · `73deff6 fix(ax)` 辅助功能按需请求 ·
   `93b1650 feat(hooks)` hook 上报 pid · `c824183 feat(session)` 会话身份 pid 兜底 · `d5cd5c8` 兜底对所有平台生效 ·
-  `68d572b fix(session)` pid 歧义时不兜底 · `c78f0c9 feat(ask)` 多选题可勾选并提交
+  `68d572b fix(session)` pid 歧义时不兜底 · `c78f0c9 feat(ask)` 多选题可勾选并提交 ·
+  `0320e4e fix(cards)` 撤卡只认因果证据（同批还有一个 docs 提交：ADR 0006 + 术语 + 本文件）
 - **阶段 0–5 完成并验收**；SRS 7.4（`/clear` 后会话身份）已修并经 Claude Code 初测通过；阶段 6（视觉）三项押后，阶段 7（CodeArts）待办
 - 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
 - 本机：macOS 15.8.1、Xcode 16.4、Swift 语言模式 5.0
@@ -145,6 +146,12 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - CodeBuddy 不支持规则持久化，卡片对它隐藏「允许且不再问」——平台限制
 - 真 Esc 键做不了：面板不是 key window
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 仍取数组 `.first`，第二条要等前一条处理完
+- **Claude Code 的 `PermissionRequest` 不带 `tool_use_id`**（实测 14 条 payload + 运行时构造点），
+  所以「对应工具调用完成即撤卡」这条对它不生效；它的卡只能靠 TTL 或对端死亡收场。ADR 0006 记了
+  两条可走的近似路径，以及为什么暂时不走
+- **用户在终端里点拒绝时没有信号**：工具不执行 → 没有 `PostToolUse` → 卡等到 TTL
+- **按 Esc 中断后卡片会滞留到 TTL**：实测 CLI 的 `interrupt` 分支**不杀** hook 子进程，
+  那条 socket 仍活着，我们无从得知 turn 已放弃
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 1 条）
 - **Trae 的「等用户回答」抓不到**：AskUserQuestion 抛出时 turn 已闭合，看起来与「已完成」一样，
   所以卡片文案必须中性（「这一轮结束了」），不能写「已完成」
@@ -182,29 +189,43 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 
 | # | 任务 | 状态 | 关键点 |
 |---|---|---|---|
-| 1 | **修「无关事件撤卡」** | ⬜ 下一轮指定任务 | 见下方专节，这是本会话新发现的坑 |
+| 1 | **修「无关事件撤卡」** | ✅ 已修（`0320e4e`），真机验收见 §8.0 末尾 | 已改为按 `tool_use_id` 精确匹配 + 对端死亡 + TTL |
 | 2 | 多选卡点击验收 | ⬜ 待用户手点 | 合成点击被 TCC 挡，只能用户点 |
 | 3 | Claude Code `/clear` 验收 | 🟡 用户初测通过（「没问题好像」），待正式确认一遍 | 复述见 §8.1 |
 | 4 | CodeBuddy `/clear` 验收 | ⬜ 可选 | 至今没有证据表明它会出现同样的身份错配 |
 | 5 | 阶段 7.1：CodeArts CLI 调研 | ⬜ | 纯只读，不需要用户 |
 | 6 | 用户提出的交互问题 | ⬜ 等反馈 | 视觉改动全部押后到这里 |
 
-### 8.0 下一轮任务：无关事件撤掉待决卡片
+### 8.0 已修：无关事件撤掉待决卡片
 
-**现象**：多选提问卡出现 4 秒后自己消失。
-
-**成因（measured，2026-10-21 实测）**：`AgentManager.swift:228-230` 把
+**原现象**：多选提问卡出现 4 秒后自己消失。成因是 `AgentManager` 把
 `PostToolUse` / `PostToolUseFailure` / `Stop` / `StopFailure` / `UserPromptSubmit`
-一律当作「用户已在终端答完」，回调 `onSessionPromptsResolved` → 撤掉该会话**全部**待决卡片。
-造卡后我跑了一条 Bash，它的 `PostToolUse` 把卡撤了。
+一律当作「用户已在终端答完」，按**会话**撤掉全部卡片。
 
-**真实影响**：提问等待期间只要有另一个工具调用完成（并行工具调用常见），卡就会消失。
+**修法**（决策与全部实测证据见 `docs/adr/0006-retire-cards-on-causal-evidence-only.md`）：
+卡片只在四类证据下结束——用户答复、TTL、该卡对应的工具调用完成（`tool_use_id` 精确相同）、
+或对端进程消失（`getsockopt(LOCAL_PEERPID)` 返回 `ENOTCONN`）。所有不以答复结束的路径收敛到
+`HookServer.retire(requestId:reason:)`：移除表项 → 释放连接 → 撤卡 → 往 `hook-ingress.log`
+写一行 `Retire ... reason=ttl|peer-gone|tool-completed|dismissed`。
+`onSessionPromptsResolved` 与 `dismissPendingsForResolvedSession` 已删除。
 
-**不要用的修法**：加时间窗（只撤比事件更早创建的卡）**不解决问题**——被撤的卡本来就比事件早。
+**合成请求即可验证的部分（已验，2026-10-21）**：
 
-**建议的修法**：换信号。用户在终端答完时，CLI 会解掉这个 hook 调用，我们那条 socket 连接随之断开——
-这是直接证据。现在的实现拿间接信号（「有别的工具完成了」）当直接证据用。
-落点：`HookServerSocket` 的连接生命周期 + `HookServer.pendingRequests` 的清理路径。
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 发送进程退出（对端消失） | 10s 内 `reason=peer-gone` | ✅ age=4s |
+| 事件 `tool_use_id` 与卡片相同 | `reason=tool-completed` | ✅ |
+| 事件 `tool_use_id` 不同 | 不撤 | ✅ |
+| 事件无 id（`Stop` / `UserPromptSubmit`） | 不撤 | ✅ |
+
+**仍需你手点/真机（一次做完）**：
+
+1. Claude Code 里造并行工具调用（一个在等权限、另一个在跑），确认后者的 `PostToolUse` **不撤**前者的卡。
+2. CodeBuddy 同样来一次（两边生命周期事件集合不同）。
+3. 开一张卡后关掉终端，卡片应在 ≤10s 内消失（`hook-ingress.log` 里 `reason=peer-gone`）。
+4. 探针（不挡任何事）：卡片挂着时，终端里 Claude 自己的权限框是否**同时**出现。这决定
+   「终端作答」这个场景是否真实存在，从而决定要不要给 Claude 补 `tool_use_id` 关联
+   （它的 `PermissionRequest` 不带这个字段，见 ADR 0006「平台不对称」）。
 
 ### 8.1 Claude Code `/clear` 验收复述
 
@@ -249,6 +270,6 @@ AK/SK 的 shell function；调研性质与阶段 5.1 同构。
 
 - `~/.codebuddy/settings.json`：我们的 4 条 hook + 用户自己的 bark 3 条，并存无重复
 - 原始备份：`/tmp/codebuddy-backups/20261020-224926/settings.json`（`/tmp` 重启即失效）
-- 已安装的 app = `c78f0c9` 的构建（原地 `ditto` 覆盖），正在运行；回归 **47/47**
+- 已安装的 app = `0320e4e` 的构建（原地 `ditto` 覆盖），正在运行；回归 **51/51**（新增 4 条撤卡判定用例）
 - 装完后实测 hook 链路正常：`hook-ingress.log` 尾部有安装后的 `PermissionRequest` 与 `PostToolUse` 记录
 - 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
