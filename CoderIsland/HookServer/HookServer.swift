@@ -12,6 +12,12 @@ class HookServer {
 
     private var socketServer: HookServerSocket?
     private var pendingRequests = [String: PendingRequest]()
+
+    /// Cards we can show but not answer — currently CodeBuddy questions, which
+    /// never reach PermissionRequest. They hold no connection, so they are kept
+    /// apart from `pendingRequests` and simply disappear when the question is
+    /// answered in the terminal or the TTL runs out.
+    private var noticeCards: [String: NoticeCard] = [:]
     private let queue = DispatchQueue(label: "com.coderisland.hookserver")
 
     /// Published for UI to observe
@@ -251,6 +257,15 @@ class HookServer {
                 pid: hookPid
             )
 
+            // These two are the only candidates for "the CLI is waiting for the
+            // user" on CodeBuddy, whose questions never reach PermissionRequest.
+            // Keeping their full payload is what lets the next round decide
+            // whether a question is a tool call at all — the ingress line alone
+            // cannot say.
+            if eventName == "Notification" || eventName == "PreToolUse" {
+                HookServer.dumpPayload(path: "/\(eventName)", body: body)
+            }
+
             // An event naming the exact tool call a card is waiting on is
             // proof that call is over — the decision was made somewhere else
             // (the CLI's own dialog). An event naming any other call, or no
@@ -269,6 +284,18 @@ class HookServer {
                 for id in completed {
                     retire(requestId: id, reason: "tool-completed")
                 }
+            }
+
+            // CodeBuddy questions never reach PermissionRequest, so the only
+            // evidence they exist is the "permission prompt" notification the
+            // CLI emits when it blocks on one. The transcript path it carries
+            // is what lets us show the actual question instead of a generic
+            // "something is waiting".
+            if eventName == "Notification" {
+                handleQuestionNotification(json, sessionId: sessionId)
+            } else if eventName == "PostToolUse", toolName == "AskUserQuestion" {
+                // The user answered it in the terminal; the tool call is over.
+                retireNoticeCards(sessionId: sessionId, reason: "tool-completed")
             }
 
             // Respond right away so the shell script / Claude Code unblock.
@@ -359,6 +386,106 @@ class HookServer {
         DispatchQueue.main.async { [weak self] in
             self?.onRequestExpired?(requestId)
         }
+    }
+
+    /// Turn CodeBuddy's "needs your permission to use AskUserQuestion" into a
+    /// read-only card. Idle notifications ("waiting for your input") are a
+    /// different thing and must not produce a card — they fire at the end of
+    /// every turn.
+    private func handleQuestionNotification(_ json: [String: Any], sessionId: String) {
+        guard (json["notification_type"] as? String) == "permission_prompt" else { return }
+        let message = json["message"] as? String ?? ""
+        guard message.contains("AskUserQuestion") else { return }
+        // One card per session: a second prompt while one is on screen is noise
+        // and would leave a card behind that nothing can retire.
+        guard !noticeCards.values.contains(where: { $0.sessionId == sessionId }) else { return }
+
+        let parsed = HookServer.pendingQuestion(fromTranscriptPath: json["transcript_path"] as? String)
+        let request = AskRequest(
+            id: UUID().uuidString,
+            sessionId: sessionId,
+            question: parsed.map { $0.header.isEmpty ? $0.question : "[\($0.header)] \($0.question)" }
+                ?? "This agent is waiting for you to answer a question",
+            header: parsed?.header ?? "",
+            options: parsed?.options ?? [],
+            multiSelect: parsed?.multiSelect ?? false,
+            readOnly: true
+        )
+        noticeCards[request.id] = NoticeCard(
+            id: request.id, sessionId: sessionId, createdAt: Date()
+        )
+        HookServer.traceEventIngress(
+            eventName: "NoticeCard", sessionId: sessionId, agentId: nil,
+            toolName: "AskUserQuestion", pid: nil
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.onAskQuestion?(request)
+        }
+    }
+
+    private func retireNoticeCards(sessionId: String, reason: String) {
+        let ids = noticeCards.filter { $0.value.sessionId == sessionId }.map(\.key)
+        for id in ids {
+            guard let card = noticeCards.removeValue(forKey: id) else { continue }
+            HookServer.traceRetire(
+                requestId: id, sessionId: sessionId, reason: reason,
+                age: Date().timeIntervalSince(card.createdAt), pid: nil
+            )
+            DispatchQueue.main.async { [weak self] in
+                self?.onRequestExpired?(id)
+            }
+        }
+    }
+
+    /// The question behind a CodeBuddy transcript: its `function_call` lines
+    /// carry the tool arguments as a JSON string. Reads only the tail, and only
+    /// as far back as needed for the most recent question.
+    static func pendingQuestion(fromTranscriptPath path: String?) -> (
+        header: String, question: String,
+        options: [(label: String, description: String)], multiSelect: Bool
+    )? {
+        guard let path, let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let end = (try? handle.seekToEnd()) ?? 0
+        let window: UInt64 = 512 * 1024
+        let start = end > window ? end - window : 0
+        try? handle.seek(toOffset: start)
+        guard let data = try? handle.readToEnd(),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+
+        for line in text.split(separator: "\n").reversed() {
+            guard line.contains("AskUserQuestion"),
+                  let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  (object["type"] as? String) == "function_call",
+                  (object["name"] as? String) == "AskUserQuestion" else { continue }
+
+            var input: [String: Any]?
+            if let raw = object["arguments"] as? String {
+                input = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+            } else {
+                input = object["arguments"] as? [String: Any]
+            }
+            guard let first = (input?["questions"] as? [[String: Any]])?.first else { continue }
+
+            let options = (first["options"] as? [[String: Any]] ?? []).compactMap {
+                option -> (label: String, description: String)? in
+                guard let label = option["label"] as? String else { return nil }
+                return (label: label, description: option["description"] as? String ?? "")
+            }
+            return (
+                header: first["header"] as? String ?? "",
+                question: first["question"] as? String ?? "",
+                options: options,
+                multiSelect: first["multiSelect"] as? Bool ?? false
+            )
+        }
+        return nil
+    }
+
+    private struct NoticeCard {
+        let id: String
+        let sessionId: String
+        let createdAt: Date
     }
 
     /// Dismiss a permission request here without deciding: reply "no decision"
@@ -609,6 +736,19 @@ class HookServer {
         let expiredIDs = HookServer.expiredRequestIDs(createdAt: createdAt, now: Date(), ttl: ttl)
         for id in expiredIDs {
             retire(requestId: id, reason: "ttl")
+        }
+
+        let cutoff = Date().addingTimeInterval(-ttl)
+        let staleNotices = noticeCards.filter { $0.value.createdAt < cutoff }.map(\.key)
+        for id in staleNotices {
+            guard let card = noticeCards.removeValue(forKey: id) else { continue }
+            HookServer.traceRetire(
+                requestId: id, sessionId: card.sessionId, reason: "ttl",
+                age: Date().timeIntervalSince(card.createdAt), pid: nil
+            )
+            DispatchQueue.main.async { [weak self] in
+                self?.onRequestExpired?(id)
+            }
         }
     }
 
@@ -870,6 +1010,11 @@ struct AskRequest: Identifiable {
     /// Dropping this field used to render such a question as a single-choice
     /// card: the first click answered it and the rest of the selection was lost.
     var multiSelect: Bool = false
+    /// True when we can see the question but cannot answer it: the card is a
+    /// notification and clicking it only brings the user to the terminal.
+    /// CodeBuddy questions arrive this way — they never reach PermissionRequest,
+    /// so there is no channel to send an answer back.
+    var readOnly: Bool = false
 }
 
 private struct PendingRequest {

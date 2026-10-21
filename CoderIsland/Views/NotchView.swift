@@ -1015,14 +1015,28 @@ struct SessionCard: View {
                     onCancel: { viewModel.cancelPermission(perm.id) }
                 )
             } else if let hookAsk = viewModel.pendingAsks.first(where: { $0.sessionId == session.id }) {
-                AskCardSwiftUI(
-                    question: hookAsk.question,
-                    options: hookAsk.options,
-                    onSelect: { label in viewModel.answerAsk(hookAsk.id, answer: label) },
-                    userMessage: session.lastUserMessage,
-                    onCancel: { viewModel.cancelAsk(hookAsk.id) },
-                    multiSelect: hookAsk.multiSelect
-                )
+                if hookAsk.readOnly {
+                    // Seeded but not answerable: the CLI owns the answer, we only
+                    // mirror the question and take the user there.
+                    AskCardSwiftUI(
+                        question: hookAsk.question,
+                        options: hookAsk.options,
+                        onSelect: { _ in session.jumpToTerminal() },
+                        showTerminalHint: true,
+                        terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
+                        userMessage: session.lastUserMessage,
+                        multiSelect: hookAsk.multiSelect
+                    )
+                } else {
+                    AskCardSwiftUI(
+                        question: hookAsk.question,
+                        options: hookAsk.options,
+                        onSelect: { label in viewModel.answerAsk(hookAsk.id, answer: label) },
+                        userMessage: session.lastUserMessage,
+                        onCancel: { viewModel.cancelAsk(hookAsk.id) },
+                        multiSelect: hookAsk.multiSelect
+                    )
+                }
             } else if session.status == .waiting && session.askQuestion != nil {
                 AskCardSwiftUI(
                     question: session.askQuestion ?? "",
@@ -1140,13 +1154,28 @@ struct PendingTabCard: View {
                 onCancel: cancelAction(perm.id)
             )
         } else if let ask = viewModel.pendingAsks.first(where: { $0.id == tab.id }) {
-            AskCardSwiftUI(
-                question: ask.question,
-                options: ask.options,
-                onSelect: { label in if interactive { viewModel.answerAsk(ask.id, answer: label) } },
-                onCancel: cancelAskAction(ask.id),
-                multiSelect: ask.multiSelect
-            )
+            if ask.readOnly {
+                AskCardSwiftUI(
+                    question: ask.question,
+                    options: ask.options,
+                    onSelect: { _ in
+                        if interactive {
+                            sessions.first(where: { $0.id == ask.sessionId })?.jumpToTerminal()
+                        }
+                    },
+                    showTerminalHint: true,
+                    terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
+                    multiSelect: ask.multiSelect
+                )
+            } else {
+                AskCardSwiftUI(
+                    question: ask.question,
+                    options: ask.options,
+                    onSelect: { label in if interactive { viewModel.answerAsk(ask.id, answer: label) } },
+                    onCancel: cancelAskAction(ask.id),
+                    multiSelect: ask.multiSelect
+                )
+            }
         }
     }
 

@@ -836,13 +836,12 @@ enum ParserTests {
                 let preservedPreTool = (preToolEntries.first?["hooks"] as? [[String: Any]])?
                     .first?["command"] as? String
 
-                // Ours is added for both events; the user's entries must stay first
-                // and untouched — they share the same file.
+                // Ours is added alongside theirs; the user's entries must stay
+                // first and untouched — they share the same file.
                 return notificationEntries.count == 2
                     && preserved == barkCommand
-                    && preToolEntries.count == 2
+                    && preToolEntries.count == 1
                     && preservedPreTool == barkCancelCommand
-                    && preToolEntries.last?["matcher"] as? String == "AskUserQuestion"
                     && permissionEntries.count == 1
                     && HookInstaller.isCoderIslandEntry(permissionEntries[0])
             },

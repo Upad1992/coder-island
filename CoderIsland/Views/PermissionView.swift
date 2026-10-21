@@ -231,6 +231,10 @@ struct AskCardSwiftUI: View {
     let options: [(label: String, description: String)]
     let onSelect: (String) -> Void
     var showTerminalHint: Bool = false
+    /// Copy for the "you have to answer elsewhere" line. The default explains
+    /// the hooks case; a read-only notice (an agent that cannot take answers
+    /// from us at all) says so instead of blaming the hooks.
+    var terminalHint: String = "Select in terminal — enable hooks for direct answers"
     var userMessage: String? = nil
     /// Dismiss without answering, handing the prompt back to the terminal.
     var onCancel: (() -> Void)? = nil
@@ -360,7 +364,7 @@ struct AskCardSwiftUI: View {
             }
 
             if showTerminalHint {
-                Text("Select in terminal — enable hooks for direct answers")
+                Text(terminalHint)
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundColor(.gray.opacity(0.5))
             }
