@@ -71,11 +71,13 @@ class AgentManager: ObservableObject {
     // MARK: - Session identity
     //
     // A hook reports the id of the *conversation*, and normally that is the id
-    // this app keys the session by. The two diverge after `/clear`: Claude Code
-    // keeps the same process but starts a new conversation id, so every event
-    // arrives with an id no session row is keyed by — the card then renders as
-    // an orphan. The process pid survives that boundary, which is why the
-    // launcher reports `$PPID` (see HookInstaller).
+    // this app keys the session by. The two diverge when a CLI starts a new
+    // conversation in the same process — Claude Code does this on `/clear` and
+    // keeps the old id in its session file, so every event then arrives with an
+    // id no session row is keyed by and the card renders as an orphan. The pid
+    // survives that boundary, which is why the launcher reports `$PPID`
+    // (see HookInstaller). Measured on Claude Code; the fallback is left
+    // platform-agnostic because an unchanged id never reaches it.
 
     /// Pure matcher, unit-tested in ParserTests.
     ///
@@ -96,11 +98,16 @@ class AgentManager: ObservableObject {
     }
 
     /// Main-queue entry point for `HookServer`.
+    ///
+    /// Applies to every agent type on purpose: whether a CLI rewrites its
+    /// session file after `/clear` is the CLI's business, and we have only
+    /// measured it for Claude Code. pid matching is inert when the reported id
+    /// already matches a row, so platforms that never diverge pay nothing.
     func canonicalSessionId(hookId: String, hookPid: Int32?) -> String {
         let resolve = { [weak self] () -> String in
             guard let self = self else { return hookId }
             var byPid: [Int32: String] = [:]
-            for session in self.sessions where session.agentType == .claudeCode && session.pid > 0 {
+            for session in self.sessions where session.pid > 0 {
                 byPid[session.pid] = session.id
             }
             let resolved = AgentManager.resolveSessionIdentity(
