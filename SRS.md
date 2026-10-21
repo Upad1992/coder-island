@@ -569,7 +569,7 @@
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
 | 2.1 | ✅ 调研 CodeBuddy hook 机制，确定弹卡触发源 | — | 结论见 `docs/codebuddy-hooks.md`，含 §0 对内置文档的更正 | |
-| 2.2 | ⏳ **弹卡 + 原地审批**：挂 `PermissionRequest`（与 Claude 同一套协议）+ `PostToolUse`/`Stop`/`UserPromptSubmit` 驱动状态 | HookInstaller.swift + AgentManager.swift + AgentStatus.swift | CodeBuddy 需要权限时刘海弹卡，可原地允许/拒绝 | ✅ 已实现，**待真机验收**；新增 5 条回归测试 |
+| 2.2 | ✅ **弹卡 + 原地审批**：挂 `PermissionRequest`（与 Claude 同一套协议）+ `PostToolUse`/`Stop`/`UserPromptSubmit` 驱动状态 | HookInstaller.swift + AgentManager.swift + AgentStatus.swift | CodeBuddy 需要权限时刘海弹卡，可原地允许/拒绝/取消 | ✅ 已真机验收；`updatedPermissions` 平台不支持，卡片对该平台隐藏「允许且不再问」 |
 | 2.3 | 实现 CodeBuddy 跳转（tty 匹配 iTerm2 tab） | AgentStatus.swift | 点跳回落到正确 tab | |
 | 2.4 | ✅ **原结论推翻**：CodeBuddy 支持就地审批。`PermissionRequest` 在 2.167.0 中真实存在（二进制代码证据），原「PreToolUse 时机不对所以不做审批」的前提不成立 | — | 改为走 `PermissionRequest`，见 `docs/codebuddy-hooks.md` §0 | |
 

@@ -156,6 +156,32 @@ plus `PostToolUse` / `Stop` / `UserPromptSubmit`, no `PreToolUse`). Observations
 | `ITERM_SESSION_ID` format is `w0t2p0:GUID` (colon separator) | probe hook env dump |
 | `PermissionRequest` does **not** fire headless | `codebuddy -p` without `-y` replies "非交互模式下没有权限弹窗可用" and no hook runs |
 
-Still open: `PermissionRequest` in a real interactive permission prompt. The event is dispatched
-by the same permission pipeline the TUI uses, but that is inference until someone triggers a
-prompt with the card visible.
+`PermissionRequest` **does** fire in a real interactive permission prompt (measured 2026-10-20
+23:06, `hook-payloads.log`), carrying the same `tool_name` / `tool_input` /
+`permission_suggestions` shape as Claude Code — with a different suggestion structure, see §9.
+
+## 9. What the interactive TUI actually honours (CodeBuddy 2.167.0)
+
+Measured on 2.167.0 — **re-test after every CodeBuddy upgrade**, this is version-specific.
+
+| Decision field | Honoured? | Evidence |
+|---|---|---|
+| `decision.behavior` = `allow` | ✅ | the tool runs |
+| `decision.behavior` = `deny` | ✅ | the call fails and the agent quotes `decision.message` back |
+| `decision.message` on deny | ✅ | agent echoed it verbatim as `Error: …` |
+| `decision.updatedPermissions` | ❌ **ignored** | three identical `PermissionRequest`s prompted three times even after "Yes, and don't ask again"; `[Approve] Added to always-approve cache` never appears in `~/.codebuddy/logs/<date>/<project>.log`, although it does when the same option is picked in CodeBuddy's own dialog |
+| `decision.updatedInput` | ❓ untested |
+
+Why: on the interactive path the permission check returns as soon as `behavior === "allow"`
+(`if (Ng?.behavior === "allow") return …`), before anything reads `updatedPermissions`. The
+`toolAlwaysApprovalService.approve()` call that would record the rule lives on the host/IDE
+channel, which this path never reaches.
+
+Consequence for the card: **hide "Yes, and don't ask again" for CodeBuddy.** A button that
+silently does nothing is worse than no button — the user walks away believing the rule stuck.
+Claude Code keeps the button; there it is verified working.
+
+Consequence for denial reasons: `message` is delivered, but only as the *tool error*, so it
+carries error weight rather than instruction weight. The deny text is therefore phrased as an
+imperative ("Do not retry it as-is. Instead, do this: …") to give the model a chance of acting
+on it.

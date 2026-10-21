@@ -8,8 +8,8 @@
 - 分支 `feat/multi-agent-notch`，工作区干净
 - **阶段 0**：0.1 证书、0.2 备份、0.3 CodeBuddy 调研已完成；0.4 Trae 只做了 5 分钟事实检查（`~/.trae-cn/hooks.json` 存在且与 CodeBuddy 同构），完整调研留到 5.1
 - **阶段 1**：1.1 / 1.2 / 1.3 全部完成并**经用户真机验收**
-- **阶段 2**：2.1 完成（结论见 `docs/codebuddy-hooks.md`，含 §0 对内置文档的更正）；**2.2 已实现，待真机验收**；2.4 原结论被推翻（CodeBuddy 支持原地审批）
-- 下一步：**2.2 真机验收**（见 §7），通过后做 2.3 跳转
+- **阶段 2**：2.1 完成（结论见 `docs/codebuddy-hooks.md`，含 §0 对内置文档的更正）；**2.2 已完成并真机验收**（弹卡 / 允许 / 拒绝 / 取消全通过）；2.4 原结论被推翻（CodeBuddy 支持原地审批）
+- 下一步：**2.3 跳转**（iTerm2 tab 定位）
 - 阶段 1 尚未合并 `stable`、未打 tag —— 这两步归用户
 
 ## 2. 构建与验收回路（照抄即可）
@@ -65,20 +65,21 @@ cat ~/Library/Logs/CoderIsland/parser-tests.log    # 当前 28/28
 
 - **SRS 7.3**：卡片不支持 Claude 的「Yes, and switch to auto mode」，需要先确认 hook 能否回传权限模式
 - **SRS 7.4**：同目录多 agent 且其中一个执行 `/clear` 后，hook 的新 session_id 找不到会话对象，卡片可能不出现。根治办法是让 hook 脚本上报 `$PPID`（已实测 hook 的父进程就是 agent 进程）
-- 权限卡**没有**右上角 ×，是刻意为之：它的 `No` 与 Esc 等价，加 × 是重复入口
+- 权限卡**有**右上角 ×（2026-10-20 改的）：语义是「这里不做决定」，回 `{}` 让 CLI 弹自己的框。之前"刻意不加"的结论已作废
 - 真 Esc 键做不了：面板不是 key window，接 Esc 只能挂全局监听
 
 ## 7. 下一步（阶段 2）的确切落点
 
-**2.2 已实现的部分**（别重做）：
+**2.2 已完成并真机验收**（2026-10-20）：
 - `AgentType.codebuddy` + `CodeBuddyPixelChar`（7×7，idle 色 `#9B8CFF`）
 - `AgentManager.scanCodeBuddySessions()`：读 `~/.codebuddy/sessions/<pid>.json`，只收 `kind=interactive`、跳过死 pid
 - `HookInstaller` 注册/卸载 `~/.codebuddy/settings.json`：`PermissionRequest` 单条 `matcher: ""` + `PostToolUse`/`Stop`/`UserPromptSubmit`，**不挂 `PreToolUse`**
-- 纯函数 `mergingCodeBuddyHooks` / `parseCodeBuddySession` 各带回归测试（测试总数 28 → 33）
+- 卡片：`Yes` / `No` / 右上角 ×（× = 回 `{}`，把决定权交还终端）
+- 回归测试 37 条全绿
 
-**2.2 待验的那一件事**：`PermissionRequest` 是否在真实 TUI 权限弹窗时触发。代码证据确凿（`docs/codebuddy-hooks.md` §0），但没跑过真机。
-- 验收方法：在有 hook 的环境里跑一个需要审批的工具调用，看刘海是否弹卡、点允许后工具是否真的执行
-- 若不触发：退回 `Notification` 降级方案（只弹通知卡、不做审批），改动面只在 `HookInstaller` 的事件常量
+**2.2 的两个平台结论**（都实测过，别再重复试）：
+1. `PermissionRequest` 在真实 TUI 弹窗时**确实触发**，payload 与 Claude 同构
+2. **`updatedPermissions` 被忽略** —— 三条相同命令弹了三次，「允许且不再问」在 CodeBuddy 上不生效，所以对 CodeBuddy 隐藏了该按钮。详见 `docs/codebuddy-hooks.md` §9
 
 **2.3 跳转**：优先 `ITERM_SESSION_ID`，兜底 hook 的 `$PPID` 的 tty。
 - 已确认：`ITERM_SESSION_ID` 形如 `w0t2p0:GUID`（**冒号**分隔）；hook 的 `$PPID` 就是 agent 进程
