@@ -694,6 +694,18 @@ enum ParserTests {
                 return json.contains("\"behavior\":\"deny\"") && json.contains("cancelled the question")
             },
             LogicTestCase(
+                "A multi-select answer survives as one joined string",
+                note: "CodeBuddy joins arrays with ', ' itself, so the card sends the same shape"
+            ) {
+                let input: [String: Any] = ["questions": [["question": "pick one"]]]
+                let json = HookServer.buildAskHookOutput(
+                    originalToolInput: input,
+                    answer: "简洁直接, 详细解释"
+                )
+                return json.contains("简洁直接, 详细解释")
+                    && json.contains("\"behavior\":\"allow\"")
+            },
+            LogicTestCase(
                 "CodeBuddy session file parses into a record",
                 note: "~/.codebuddy/sessions/<pid>.json has the same shape as Claude's"
             ) {

@@ -234,8 +234,12 @@ struct AskCardSwiftUI: View {
     var userMessage: String? = nil
     /// Dismiss without answering, handing the prompt back to the terminal.
     var onCancel: (() -> Void)? = nil
+    /// The CLI wants several options ticked and submitted together. Rendered as
+    /// toggles plus an explicit Submit, because a click no longer answers it.
+    var multiSelect: Bool = false
 
     @State private var customAnswer = ""
+    @State private var picked: Set<String> = []
 
     private let tealColor = Color(red: 0.0, green: 0.75, blue: 0.75)
     private let optBg = Color(red: 0.1, green: 0.3, blue: 0.32)
@@ -276,8 +280,49 @@ struct AskCardSwiftUI: View {
 
             VStack(spacing: 6) {
                 ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                    SwiftUIOptionRow(index: index, label: option.label, desc: option.description, tealColor: tealColor, optBg: optBg) {
-                        onSelect(option.label)
+                    SwiftUIOptionRow(
+                        index: index,
+                        label: option.label,
+                        desc: option.description,
+                        tealColor: tealColor,
+                        optBg: optBg,
+                        selected: multiSelect && picked.contains(option.label)
+                    ) {
+                        if multiSelect {
+                            if picked.contains(option.label) {
+                                picked.remove(option.label)
+                            } else {
+                                picked.insert(option.label)
+                            }
+                        } else {
+                            onSelect(option.label)
+                        }
+                    }
+                }
+
+                if multiSelect && !showTerminalHint {
+                    HStack(spacing: 6) {
+                        Text(picked.isEmpty
+                             ? "可多选，选完提交"
+                             : "已选 \(picked.count) 项")
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundColor(.gray.opacity(0.6))
+
+                        Spacer(minLength: 0)
+
+                        Button(action: submitMultiSelection) {
+                            Text("Submit")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(tealColor.opacity(picked.isEmpty ? 0.15 : 0.35))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(picked.isEmpty)
                     }
                 }
 
@@ -324,6 +369,16 @@ struct AskCardSwiftUI: View {
         .padding(.bottom, 10)
     }
 
+    /// Order follows the option list, not the click order, so the answer is
+    /// stable no matter how the user got there. CodeBuddy joins arrays with
+    /// ", " itself; sending the joined string matches its normalisation.
+    private func submitMultiSelection() {
+        guard !picked.isEmpty else { return }
+        let selected = options.map(\.label).filter { picked.contains($0) }
+        picked.removeAll()
+        onSelect(selected.joined(separator: ", "))
+    }
+
     private func submitCustomAnswer() {
         let trimmed = customAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -341,6 +396,8 @@ struct SwiftUIOptionRow: View {
     let desc: String
     let tealColor: Color
     let optBg: Color
+    /// Multi-select only: this row is currently ticked.
+    var selected: Bool = false
     let action: () -> Void
 
     @State private var isHovered = false
@@ -376,13 +433,19 @@ struct SwiftUIOptionRow: View {
                 }
 
                 Spacer(minLength: 0)
+
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(tealColor)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(isHovered ? optBg.opacity(1) : optBg.opacity(0.7))
+                    .fill(selected ? optBg.opacity(1) : (isHovered ? optBg.opacity(1) : optBg.opacity(0.7)))
             )
             .contentShape(Rectangle())
         }

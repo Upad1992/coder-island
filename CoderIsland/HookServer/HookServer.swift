@@ -171,11 +171,13 @@ class HookServer {
             var question = "Question from Claude"
             var header = ""
             var options: [(label: String, description: String)] = []
+            var multiSelect = false
 
             if let questions = toolInput["questions"] as? [[String: Any]],
                let first = questions.first {
                 question = first["question"] as? String ?? question
                 header = first["header"] as? String ?? ""
+                multiSelect = first["multiSelect"] as? Bool ?? false
                 if let opts = first["options"] as? [[String: Any]] {
                     options = opts.compactMap { opt in
                         guard let label = opt["label"] as? String else { return nil }
@@ -189,7 +191,8 @@ class HookServer {
                 sessionId: sessionId,
                 question: header.isEmpty ? question : "[\(header)] \(question)",
                 header: header,
-                options: options
+                options: options,
+                multiSelect: multiSelect
             )
 
             pendingRequests[requestId] = PendingRequest(
@@ -755,6 +758,10 @@ struct AskRequest: Identifiable {
     let question: String
     let header: String
     var options: [(label: String, description: String)] = []
+    /// The CLI asks the user to tick several options and submit them together.
+    /// Dropping this field used to render such a question as a single-choice
+    /// card: the first click answered it and the rest of the selection was lost.
+    var multiSelect: Bool = false
 }
 
 private struct PendingRequest {

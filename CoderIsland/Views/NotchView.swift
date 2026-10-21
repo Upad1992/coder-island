@@ -1020,7 +1020,8 @@ struct SessionCard: View {
                     options: hookAsk.options,
                     onSelect: { label in viewModel.answerAsk(hookAsk.id, answer: label) },
                     userMessage: session.lastUserMessage,
-                    onCancel: { viewModel.cancelAsk(hookAsk.id) }
+                    onCancel: { viewModel.cancelAsk(hookAsk.id) },
+                    multiSelect: hookAsk.multiSelect
                 )
             } else if session.status == .waiting && session.askQuestion != nil {
                 AskCardSwiftUI(
@@ -1143,7 +1144,8 @@ struct PendingTabCard: View {
                 question: ask.question,
                 options: ask.options,
                 onSelect: { label in if interactive { viewModel.answerAsk(ask.id, answer: label) } },
-                onCancel: cancelAskAction(ask.id)
+                onCancel: cancelAskAction(ask.id),
+                multiSelect: ask.multiSelect
             )
         }
     }
