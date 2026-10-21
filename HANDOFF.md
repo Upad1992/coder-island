@@ -210,7 +210,8 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 | 3 | Claude Code `/clear` 验收 | 🟡 用户初测通过（「没问题好像」），待正式确认一遍 | 复述见 §8.1 |
 | 4 | CodeBuddy `/clear` 验收 | ⬜ 可选 | 至今没有证据表明它会出现同样的身份错配 |
 | 5 | 阶段 7.1：CodeArts CLI 调研 | ⬜ | 纯只读，不需要用户 |
-| 6 | 用户提出的交互问题 | ⬜ 等反馈 | 视觉改动全部押后到这里 |
+| 6 | 用户提出的交互问题 | 🟡 已有两条具体项：SRS 6.4（权限卡 × 的语义）、6.5（只读提问卡的视觉区分） | 视觉改动全部押后到这里 |
+| 7 | CodeBuddy 提问卡改用 `PreToolUse` 作来源 | ⬜ 下一轮 | 它带 `tool_input.questions` 与 `tool_use_id`，可省掉读转录、并能按 id 精确撤卡；注意 `~/.codebuddy/settings.json` 里还留着一条我们早前写入的 `PreToolUse` matcher `AskUserQuestion`，改用它就别删 |
 
 ### 8.0 已修：无关事件撤掉待决卡片
 

@@ -69,10 +69,12 @@ class HookInstaller {
     }
 
     /// CodeBuddy lifecycle events we subscribe to. Deliberately excludes
-    /// `PreToolUse`: that hook runs synchronously before *every* tool call, so
-    /// mounting it broadly is the one way this app could slow CodeBuddy's tool
-    /// path down. A narrow `AskUserQuestion` matcher was tried on 2026-10-21 and
-    /// never fired, so questions are picked up from `Notification` instead.
+    /// `PreToolUse` wholesale: that hook runs synchronously before *every* tool
+    /// call, so mounting it broadly is the one way this app could slow the tool
+    /// path down. A narrow `AskUserQuestion` matcher is the exception and does
+    /// fire with the full `tool_input` plus `tool_use_id` (measured 2026-10-21);
+    /// this version still builds question cards from `Notification` because the
+    /// narrow entry is not installed by it yet — see HANDOFF §8 item 7.
     static let codebuddyEventHookNames: [String] = [
         "UserPromptSubmit",
         "Stop",
