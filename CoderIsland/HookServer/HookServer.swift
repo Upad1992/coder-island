@@ -590,11 +590,15 @@ class HookServer {
     }
 
     private func sweepPendingRequests() {
-        // An asker that is gone can never receive an answer, so the card is
-        // dead no matter how young it is. Checked first because it is the
-        // only cause that can end a request within seconds of it appearing.
+        // A dead peer means nobody can answer *through us*. For a permission
+        // request that is decisive — our socket is the only channel. For a
+        // question it is not: the CLI renders its own question UI, which can
+        // outlive our hook child and still be answerable. Measured 2026-10-21:
+        // a question card was retired 18s in by this rule while the CLI was
+        // still waiting for the answer, so questions only end by an answer or
+        // by the TTL.
         let orphanedIDs = pendingRequests
-            .filter { !$0.value.peer.isAlive() }
+            .filter { $0.value.type == .permission && !$0.value.peer.isAlive() }
             .map(\.key)
         for id in orphanedIDs {
             retire(requestId: id, reason: "peer-gone")
