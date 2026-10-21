@@ -171,6 +171,7 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
    ② `--run-parser-tests` 的测试实例也是完整 app，同样会请求一次。
    现已改成**按需请求**（只在跳 Warp / Ghostty 时，见 `AgentStatus.swift` 的
    `requestAccessibilityForTabMatchingIfNeeded`），安装也改成 `ditto` 原地覆盖。
+   2026-10-21 实机确认：重装后启动不再弹窗（用户复述「这次确实没有」）。
    注意：**iTerm2 / Terminal 走 AppleScript，根本不需要这个权限**。
 
 ## 8. 下一步：等用户提交互问题
