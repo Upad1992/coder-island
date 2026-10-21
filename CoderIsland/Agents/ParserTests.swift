@@ -769,6 +769,31 @@ enum ParserTests {
                 return claude.canPersistRule && !codebuddy.canPersistRule
             },
             LogicTestCase(
+                "Capability ceiling: hook platforms can notify, approve and jump",
+                note: "Claude and CodeBuddy both return a decision from a hook, so all three apply"
+            ) {
+                let all: Set<AgentCapability> = [.notify, .approve, .jump]
+                return AgentType.claudeCode.capabilities == all
+                    && AgentType.codebuddy.capabilities == all
+            },
+            LogicTestCase(
+                "Capability ceiling: Codex can notify and jump but never approve",
+                note: "Codex state comes from JSONL polling — there is no channel to send a decision back"
+            ) {
+                let caps = AgentType.codex.capabilities
+                return caps.contains(.notify)
+                    && caps.contains(.jump)
+                    && !caps.contains(.approve)
+            },
+            LogicTestCase(
+                "Capability override narrows but never widens",
+                note: "a stale or hand-edited defaults value must not grant approve on a platform that cannot answer"
+            ) {
+                return AgentCapabilitySettings.resolve(.approve, for: .codex, stored: true) == false
+                    && AgentCapabilitySettings.resolve(.notify, for: .codex, stored: false) == false
+                    && AgentCapabilitySettings.resolve(.notify, for: .codex, stored: nil) == true
+            },
+            LogicTestCase(
                 "Deny reason keeps its context on CodeBuddy only",
                 note: "CodeBuddy replaces its default reason with ours, so a bare instruction looks like a tool failure"
             ) {

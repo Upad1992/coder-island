@@ -76,6 +76,19 @@ class HookServer {
         // is byte-identical, so both actions share this branch.
         let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy : .claude
 
+        // Capability gate. When the platform's "notify" switch is off we answer
+        // "no decision" straight away: the agent falls back to its own prompt
+        // instead of blocking until TTL. This is deliberately done here rather
+        // than by uninstalling hooks — toggling stays instant and touches no
+        // platform config file.
+        let carriesDecision = action == "permission" || action == "permission-cb" || action == "ask"
+        if carriesDecision,
+           !AgentCapabilitySettings.isEnabled(.notify, for: origin.agentType) {
+            debugLog("[HookServer] notify disabled for \(origin.agentType.rawValue), replying no decision")
+            reply(Data("{}".utf8))
+            return
+        }
+
         switch action {
         case "permission", "permission-cb":
             // Dump full payload once so we can see what fields Claude Code actually sends.
@@ -677,6 +690,15 @@ struct PermissionRequest: Identifiable {
 enum PermissionOrigin {
     case claude
     case codebuddy
+
+    /// The platform a request came from, so capability switches can be read
+    /// without every call site inventing its own mapping.
+    var agentType: AgentType {
+        switch self {
+        case .claude: return .claudeCode
+        case .codebuddy: return .codebuddy
+        }
+    }
 }
 
 /// A single persist-rule suggestion from Claude Code's PermissionRequest hook payload.

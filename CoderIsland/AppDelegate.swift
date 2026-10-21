@@ -13,11 +13,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // affects the SwiftUI binding's initial value, not the
         // underlying UserDefaults, so without this our suppression /
         // settings code reads false until the user first toggles.
-        UserDefaults.standard.register(defaults: [
+        var defaults: [String: Any] = [
             "smartSuppression": true,
             "showUsageLimits": true,
             HookServer.pendingRequestTTLDefaultsKey: HookServer.defaultPendingRequestTTL,
-        ])
+        ]
+        for (key, value) in AgentCapabilitySettings.defaultRegistrations {
+            defaults[key] = value
+        }
+        UserDefaults.standard.register(defaults: defaults)
 
         // Optional test hooks: run parser regression tests and log to
         // ~/Library/Logs/CoderIsland/parser-tests.log or

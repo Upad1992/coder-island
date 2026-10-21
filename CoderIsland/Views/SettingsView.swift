@@ -3,8 +3,7 @@ import UniformTypeIdentifiers
 import AppKit
 
 struct SettingsView: View {
-    @AppStorage("monitorClaudeCode") private var monitorClaudeCode = true
-    @AppStorage("monitorCodex") private var monitorCodex = true
+    @State private var capabilityRevision = 0
     @AppStorage("soundEnabled") private var soundEnabled = true
     @AppStorage("soundPreset") private var soundPreset = SoundManager.Preset.mario.rawValue
     @AppStorage("soundPermissionEnabled") private var soundPermissionEnabled = true
@@ -217,21 +216,13 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var generalTab: some View {
-        sectionTitle("Agent Monitoring")
+        sectionTitle("Per-agent capabilities")
         settingsCard {
-            settingsRow(
-                title: "Claude Code",
-                subtitle: "Monitor Claude Code sessions"
-            ) {
-                rightSwitch($monitorClaudeCode)
-            }
+            capabilityRow(for: .claudeCode)
             rowDivider
-            settingsRow(
-                title: "OpenAI Codex CLI",
-                subtitle: "Monitor Codex sessions"
-            ) {
-                rightSwitch($monitorCodex)
-            }
+            capabilityRow(for: .codex)
+            rowDivider
+            capabilityRow(for: .codebuddy)
         }
 
         sectionTitle("Interaction")
@@ -511,6 +502,54 @@ struct SettingsView: View {
         // the text block.
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+    }
+
+    /// One row per platform, three switches in a fixed order. A capability the
+    /// platform cannot do is disabled rather than hidden, so the matrix stays
+    /// readable across rows.
+    private func capabilityRow(for type: AgentType) -> some View {
+        settingsRow(
+            title: type.displayName,
+            subtitle: type.capabilities.contains(.approve)
+                ? "Card, in-place approval, jump back"
+                : "Card and jump back only — nothing to send a decision to"
+        ) {
+            HStack(spacing: 10) {
+                capabilityToggle(.notify, for: type, label: "Card")
+                capabilityToggle(.approve, for: type, label: "Approve")
+                capabilityToggle(.jump, for: type, label: "Jump")
+            }
+        }
+    }
+
+    private func capabilityToggle(_ capability: AgentCapability,
+                                  for type: AgentType,
+                                  label: String) -> some View {
+        VStack(spacing: 3) {
+            Toggle("", isOn: Binding(
+                get: {
+                    // Touch the revision so the row re-reads UserDefaults after
+                    // a write; @AppStorage can't be used with a computed key.
+                    _ = capabilityRevision
+                    return AgentCapabilitySettings.isEnabled(capability, for: type)
+                },
+                set: { enabled in
+                    UserDefaults.standard.set(
+                        enabled,
+                        forKey: AgentCapabilitySettings.key(capability, type)
+                    )
+                    capabilityRevision += 1
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(!type.capabilities.contains(capability))
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundColor(.white.opacity(0.45))
+        }
+        .frame(width: 56)
     }
 
     private func soundEventRow(

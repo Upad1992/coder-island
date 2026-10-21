@@ -47,6 +47,13 @@ struct PermissionBannerView: View {
         request.allowSuggestion != nil && request.canPersistRule
     }
 
+    /// False when the platform's "approve in place" switch is off. The card
+    /// still shows what is being asked — it just doesn't offer buttons that
+    /// cannot send a decision back.
+    private var canApprove: Bool {
+        AgentCapabilitySettings.isEnabled(.approve, for: request.origin.agentType)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header line with tool tag
@@ -93,18 +100,25 @@ struct PermissionBannerView: View {
             }
 
             // 3 numbered option rows (matches AskCardSwiftUI styling)
-            VStack(spacing: 6) {
-                PermissionOptionRow(index: 0, label: "Yes", tint: orangeColor, bg: optBg, action: onAllow)
-                if showsAllowAlwaysRow {
-                    PermissionOptionRow(index: 1, label: allowAlwaysLabel, tint: orangeColor, bg: optBg, action: onAllowAlways)
+            if canApprove {
+                VStack(spacing: 6) {
+                    PermissionOptionRow(index: 0, label: "Yes", tint: orangeColor, bg: optBg, action: onAllow)
+                    if showsAllowAlwaysRow {
+                        PermissionOptionRow(index: 1, label: allowAlwaysLabel, tint: orangeColor, bg: optBg, action: onAllowAlways)
+                    }
+                    PermissionOptionRow(
+                        index: showsAllowAlwaysRow ? 2 : 1,
+                        label: "No",
+                        tint: Color.red.opacity(0.75),
+                        bg: Color(red: 0.32, green: 0.1, blue: 0.1),
+                        action: onDeny
+                    )
                 }
-                PermissionOptionRow(
-                    index: showsAllowAlwaysRow ? 2 : 1,
-                    label: "No",
-                    tint: Color.red.opacity(0.75),
-                    bg: Color(red: 0.32, green: 0.1, blue: 0.1),
-                    action: onDeny
-                )
+            } else {
+                Text("In-place approval is off for \(request.origin.agentType.displayName). Open the terminal to answer.")
+                    .font(.system(size: 11))
+                    .foregroundColor(.gray)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 14)

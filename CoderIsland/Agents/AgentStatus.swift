@@ -18,6 +18,73 @@ enum AgentType: String, CaseIterable, Identifiable {
     }
 }
 
+/// What a platform's integration can actually do. The set is a ceiling: user
+/// preferences can narrow it, never widen it.
+enum AgentCapability: String, CaseIterable, Identifiable {
+    /// Surface a card for this platform at all.
+    case notify
+    /// Answer the request on the card and send the decision back to the agent.
+    case approve
+    /// Offer a jump-back action on the card.
+    case jump
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .notify: return "Notify"
+        case .approve: return "Approve in place"
+        case .jump: return "Jump back"
+        }
+    }
+}
+
+extension AgentType {
+    /// Static ceiling per platform, derived from how the integration is built:
+    /// Claude and CodeBuddy return a decision from a hook, Codex only has
+    /// polled state, so it can notify and jump but never answer.
+    /// Trae joins in phase 5 with notify + jump (ADR 0004).
+    var capabilities: Set<AgentCapability> {
+        switch self {
+        case .claudeCode: return [.notify, .approve, .jump]
+        case .codebuddy: return [.notify, .approve, .jump]
+        case .codex: return [.notify, .jump]
+        }
+    }
+}
+
+/// Per-platform capability overrides. `resolve` is pure so tests can exercise
+/// the matrix without touching the defaults database.
+enum AgentCapabilitySettings {
+    static func key(_ capability: AgentCapability, _ type: AgentType) -> String {
+        "capability.\(type.rawValue).\(capability.rawValue)"
+    }
+
+    static func resolve(_ capability: AgentCapability,
+                        for type: AgentType,
+                        stored: Bool?) -> Bool {
+        guard type.capabilities.contains(capability) else { return false }
+        return stored ?? true
+    }
+
+    static func isEnabled(_ capability: AgentCapability, for type: AgentType) -> Bool {
+        let stored = UserDefaults.standard.object(forKey: key(capability, type)) as? Bool
+        return resolve(capability, for: type, stored: stored)
+    }
+
+    /// Registered at launch so a missing key reads as the platform's ceiling
+    /// rather than `false`.
+    static var defaultRegistrations: [String: Bool] {
+        var result: [String: Bool] = [:]
+        for type in AgentType.allCases {
+            for capability in AgentCapability.allCases {
+                result[key(capability, type)] = type.capabilities.contains(capability)
+            }
+        }
+        return result
+    }
+}
+
 /// Account-level usage snapshot extracted from a session transcript
 /// (currently only Codex — Claude needs a separate PTY probe).
 /// Tokens fields are cumulative for the SESSION; rate-limit fields are
@@ -177,6 +244,10 @@ class AgentSession: ObservableObject, Identifiable {
     }
 
     func jumpToTerminal() {
+        guard AgentCapabilitySettings.isEnabled(.jump, for: agentType) else {
+            debugLog("[Jump] disabled for \(agentType.rawValue)")
+            return
+        }
         let workspace = NSWorkspace.shared
         let activateOptions: NSApplication.ActivationOptions = [.activateAllWindows]
 
