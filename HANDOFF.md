@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-10-21 会话结束）
+# 交接说明（截至 2026-10-21 会话）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
 不用再读一遍，需要时直接引用条目（如「AGENTS.md §7.1 第 1 条」）。
@@ -7,10 +7,11 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；`stable` 已合并阶段 4 并打 tag **`v0.3-tabs`**（上一站是 `v0.2-codebuddy`）
-- **阶段 0 / 1 / 2 / 4 完成并经用户真机验收**；阶段 3 仍未开始
-- 阶段 4 收尾提交：`dcc7996 feat(notch): 多请求排队标签栏与左邻回退`
+- 开发分支 `feat/multi-agent-notch`；HEAD = `232fd06`，`stable` 与之同一提交，已打 tag **`v0.5-trae`**
+  （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
+- **阶段 0 / 1 / 2 / 3 / 4 / 5 全部完成并经用户真机验收**；剩余：阶段 6（视觉，P2）、阶段 7（CodeArts，待办）
 - 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
+- 本机：macOS 15.8.1、Xcode 16.4、Swift 语言模式 5.0
 
 ## 2. 构建与验收回路
 
@@ -27,7 +28,7 @@ cp -R "/tmp/ci-build-signed/Build/Products/Debug/Coder Island.app" "/Application
 rm -f ~/.coder-island/hook.sock
 open -a "/Applications/Coder Island.app"
 
-# 回归测试（当前 37/37）
+# 回归测试（当前 42/42）
 timeout 10 "/Applications/Coder Island.app/Contents/MacOS/Coder Island" --run-parser-tests >/dev/null 2>&1
 rg "passed, " ~/Library/Logs/CoderIsland/parser-tests.log | tail -1
 ```
@@ -83,15 +84,18 @@ screencapture -x -R 400,0,670,560 /tmp/shot.png     # 刘海区域，1470×956 �
 swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'   # 悬停展开
 ```
 
-指针移动**不需要**权限；**合成点击需要**，见 §7 第 3 条。
+指针移动**不需要**权限；**合成点击需要**，见 §7 第 1 条。
 
-## 5. 阶段 2 / 3 / 4 的产物（别重做）
+## 5. 各阶段产物（别重做）
 
-阶段 2（CodeBuddy）：`AgentType.codebuddy` + `CodeBuddyPixelChar`；`scanCodeBuddySessions()`；
-`HookInstaller` 合并写 `~/.codebuddy/settings.json`（`PermissionRequest` + 3 个事件 hook，故意不挂 `PreToolUse`）；
-卡片对 CodeBuddy 隐藏「允许且不再问」；跳转走现有 tty 链路，零代码。
+**阶段 1（基础改造）**：TTL 30~300s 滑块（默认 120s，清扫 10s）；`HookInstaller` 写
+`settings.json` 前备份 → 写后校验 → 失败回滚；tty 缓存已删，每次跳转现查 `ps -o tty`。
 
-阶段 3（按平台能力开关）：
+**阶段 2（CodeBuddy）**：`AgentType.codebuddy` + `CodeBuddyPixelChar`；`scanCodeBuddySessions()`；
+`HookInstaller` 合并写 `~/.codebuddy/settings.json`（`PermissionRequest` + 3 个事件 hook，故意不挂
+`PreToolUse`）；卡片对 CodeBuddy 隐藏「允许且不再问」；跳转走现有 tty 链路，零代码。
+
+**阶段 3（按平台能力开关）**：
 - `AgentStatus.swift`：`AgentCapability`（notify / approve / jump）+ `AgentType.capabilities` 静态上限 +
   `AgentCapabilitySettings`（`resolve` 是纯函数便于测试；`isEnabled` 语义 = 平台上限 ∩ 用户偏好，
   所以手改 defaults 也无法给不支持该能力的平台开绿灯）
@@ -102,9 +106,18 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
   （jump 关 → 直接 return；三个调用点一次覆盖）
 - 设置页 "Per-agent capabilities" 三行，**替换掉了** `monitorClaudeCode` / `monitorCodex` 两个死键
 - 能力不支持的开关是 disabled 而不是隐藏，方便横向对比
-- **Trae 还没进 `AgentType`**：阶段 5 加 case 时同时在 `capabilities` 里补 `[.notify, .jump]`
 
-阶段 5（Trae CN，只做「一轮结束」）：
+**阶段 4（排队标签栏）**：
+- `NotchView.swift`：`PendingTabItem` / `pendingTabItems(...)` / `PendingTabStrip` / `PendingTabCard`；
+  `expandedContentBody` 在 `pendingTabs.count >= 2` 时切标签态；`IslandView.extraTopClearance = 8`
+- `NotchWindow.swift`：`selectedPendingRequestId`（带 `didSet` 重新测高）、`pendingSelectionFallback()`、
+  `reconcileSelection(preferredFallback:)`、`expirePendingRequest(id:)`；`ExpandedSizingView` 多一个
+  `selectedPendingTabId`
+- `HookServer.swift` / `AppDelegate.swift`：`onRequestExpired` 回传 `requestId`
+- 决策与代价见 `docs/adr/0003-queue-tabs-with-left-fallback.md`（含对窗口层的**唯一一次窄例外**：
+  只允许动 view model，不碰窗口几何/层级）
+
+**阶段 5（Trae CN，只做「一轮结束」）**：
 - `AgentType.trae` + `capabilities = [.notify, .jump]`；`SettingsView` 的矩阵现在是四行
 - `AgentManager.scanTraeSessions()` 每轮读 `snapshot/*/v2/.git/refs/tags/`，
   `before-chat-turn` 有而 `after-chat-turn` 无 → running；`after` 出现 → justFinished，
@@ -115,16 +128,9 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
   `[Handoff] stage=entry_state_evaluated payload=`）→ `sandbox/<projectId>.json` 的 workspace；
   任一级缺失降级成 `Trae`
 - 窗口：running 只在 30 分钟内有活动时显示；结束后 10 分钟从列表移除
-- 跳回零代码（`terminalApp = "Trae CN"` 走通用 activate）；图标暂借 CodeBuddy 像素角色 + 品牌紫染色，
-  `TODO(trae)` 标记了六处待换专用角色
+- 跳回零代码（`terminalApp = "Trae CN"` 走通用 activate）；图标暂借 CodeBuddy 像素角色 + 品牌紫染色
 - **未做**：Trae 的 AskUserQuestion 等用户时抓不到（ADR 0004 已写明），原位审批不存在
-
-阶段 4（排队标签栏）：- `NotchView.swift`：`PendingTabItem` / `pendingTabItems(...)` / `PendingTabStrip` / `PendingTabCard`；
-  `expandedContentBody` 在 `pendingTabs.count >= 2` 时切标签态；`IslandView.extraTopClearance = 8`
-- `NotchWindow.swift`：`selectedPendingRequestId`（带 `didSet` 重新测高）、`pendingSelectionFallback()`、
-  `reconcileSelection(preferredFallback:)`、`expirePendingRequest(id:)`；`ExpandedSizingView` 多一个 `selectedPendingTabId`
-- `HookServer.swift` / `AppDelegate.swift`：`onRequestExpired` 回传 `requestId`
-- 决策与代价见 `docs/adr/0003-queue-tabs-with-left-fallback.md`
+- 取舍与边界全在 `docs/adr/0004-trae-cn-completion-only.md`
 
 ## 6. 已知缺口（别当 bug 重报）
 
@@ -133,7 +139,11 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - CodeBuddy 不支持规则持久化，卡片对它隐藏「允许且不再问」——平台限制
 - 真 Esc 键做不了：面板不是 key window
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 仍取数组 `.first`，第二条要等前一条处理完
-- **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 3 条）
+- **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 1 条）
+- **Trae 的「等用户回答」抓不到**：AskUserQuestion 抛出时 turn 已闭合，看起来与「已完成」一样，
+  所以卡片文案必须中性（「这一轮结束了」），不能写「已完成」
+- **`TODO(trae)` 共 7 处**（`NotchView` 3 / `SettingsView` 2 / `AgentRowView` 2），等阶段 6 定稿配色后
+  再换专用像素角色，否则要返工
 
 ## 7. 已踩过的坑（durable）
 
@@ -147,31 +157,49 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 4. **低透明度白叠黑会被 macOS 15 合成器吃掉**：9–12% 在小面积上直接光栅化成全透明。
    小面积填充一律写显式 RGB（见 `TagBadge.swift` 的注释）。
 5. **合成请求必须一条一个进程**：同一进程连续两条连接，第二条 `sendall` 抛 `BrokenPipeError`。
+6. **工作流的 `parallel`/`pipeline` 单次最多 50 项**：超了直接抛 `parallel: too many items (155); max is 50`，
+   **整轮无产出**（不是截断，是全废）。一条一条 `agent()` 的批量核对要先按 50 分块。
+   2026-10-21 因此白跑 46 分钟。
 
-## 8. 下一步
+## 8. 下一步：等用户提交互问题
 
-**阶段 3（按平台能力开关）进行中；Trae 的接入形态已定，见 `docs/adr/0004-trae-cn-completion-only.md`。**
+**2026-10-21 会话的裁定（重要，别按旧计划直接动手）**：
 
-Trae 调研结论（2026-10-21，全 measured）：IDE Agent 模式**不执行 hooks**（四组配置全试过，
-动作确实执行但 hook 零调用）；**不投递系统通知**（通知中心无记录，只有自播音效）；
-**权限审批几乎不弹**（`manual_approval` 下 `rm -rf` 直接放行）。唯一可靠信号是
-`ModularData/ai-agent/snapshot/<id>/v2/.git/refs/tags/` 的明文 tag 配对
-（`before-chat-turn` / `after-chat-turn`），只能判「一轮结束」，判不了「在等你」。
-所以 Trae 的能力矩阵 = 完成通知 + 跳回，没有审批维度。
+- **视觉改动全部押后。** 用户明确：不追求「接近参考仓库」，外圆角/色晕/胶囊按钮/字重
+  等一律等他用一段时间、指出哪里难用之后再说。**毛玻璃不做**（参考源本身是纯黑不透明）。
+- **中英切换押后。** UI 需要能切中文（专有名词保持英文），但时机定在「交互问题收完之后」——
+  切换会改变卡片文本宽度、触发测高变化，与观察交互问题互相干扰。
+- **设置页开关的界面也押后**（逻辑不动，阶段 3 的开关本身已验收）。
+- **探索参考仓库不在本会话做**：改用一段自包含提示词，由用户在独立会话执行后贴回结果。
+  提示词模板见 `docs/adr/0005-delegate-reference-repo-exploration.md` 附录 A。
 
-阶段 3 的落点（已勘察，未动手）：
-- 全仓**不存在** `AgentType → 能力集合` 映射；能力判定散在 8 处表现层分支
-- 唯一的「能力布尔」是 `PermissionRequest.canPersistRule`，按 `PermissionOrigin` 判定而不是 `AgentType`——先收口这两个枚举
-- 设置页的 `monitorClaudeCode` / `monitorCodex` 是**死开关**：除 UI 绑定外全仓零读取点，别指望接现成开关
-- 「关掉弹卡」有三个可拦层：不装 hook（最彻底）/ `HookServer.handleRequest` 回空对象（语义等于「无决定」）/
-  回调层（**不可行**，agent 会阻塞到 TTL）
+已产出（均未提交，等用户审）：
 
-阶段 5.1（确认 Trae 通知来源）已完成，结论见 ADR 0004：只做「一轮结束」通知 + 跳回。
-`SRS.md` 阶段 5.2 里「Trae 需要交互时弹卡」的「交互」应理解为**一轮结束**，不是权限确认。
+| 文件 | 内容 |
+|---|---|
+| `docs/design-spec.md` | 从 coucou 提取的 8 维设计参数，含「现状 → 参考」差值与落点。**仅供将来参考，不是待办** |
+| `docs/copy-zh.md` | 英文现状 + 中文备选 + 术语规则 + 英文一致性问题清单。加切换时直接取用 |
+
+`design-spec.md` 里的关键事实（免得下次重查）：参考源面板是 `Color.black` 不透明 + 卡片底部
+径向色晕（`#141518` 底、圆角 20、描边 white 0.035）；展开与收起是两条曲线
+（`spring(0.5, 0.72)` / `timingCurve(0.45,0,0.2,1,0.34)`）；卡片上**没有**项目路径，只有项目名 + 8pt 色点。
+
+**本会话唯一落地的代码改动**（`fix` 级）：
+
+- `NotchView.swift` 空态文案 `Start Claude Code or Codex CLI` → `Start an agent`（两处），
+  原文案只提两个平台，实际支持四个
+- `PermissionView.swift` 死代码里的 `Claude's Question` → 中性 `Question` / 按平台取名
+  （`AskBannerView`、`AskQuestionCard` 全仓无引用，真正渲染的是 `AskCardSwiftUI`，它没有「谁在问」标题行）
+
+阶段 6.2 若重新启动：**边界不变**——只动视图层 `clipShape`，一旦必须改 `NotchWindow.swift`
+的几何就先问用户，不要自行套用 ADR 0003 的窄例外。
+
+阶段 7（CodeArts CLI）仍在待办：机器上装的是 `CodeArts Agent.app`（GUI），`codearts` 是个带
+AK/SK 的 shell function；调研性质与阶段 5.1 同构。
 
 ## 9. 环境状态（用户机器）
 
 - `~/.codebuddy/settings.json`：我们的 4 条 hook + 用户自己的 bark 3 条，并存无重复
 - 原始备份：`/tmp/codebuddy-backups/20261020-224926/settings.json`（`/tmp` 重启即失效）
-- 已安装的 app 是阶段 4 的最终构建（含左邻回退修复），正在运行
+- 已安装的 app 是阶段 5 的最终构建（v0.5-trae），正在运行；回归测试 42/42
 - 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
