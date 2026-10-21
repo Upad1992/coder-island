@@ -213,7 +213,7 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 | 4 | SRS 6.3：作废时的轻量反馈 | ✅ 2026-10-22 | `retiringRequestIds` + 0.45s：变暗 + 右上「Closed」角标后移除；截图只抓到变暗那一帧，角标与它同一个 modifier |
 | 5 | 真实双调用并发验收 | ⬜ 需切权限模式 | 本机 `permissions.defaultMode=auto`，长命令被放行，造不出「一个被门挡、另一个在跑」 |
 | 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
-| 7 | 阶段 7：CodeArts CLI 调研 | ⬜ 纯只读 | 机器上是 `CodeArts Agent.app`（GUI），`codearts` 是带 AK/SK 的 shell function |
+| 7 | 阶段 7：CodeArts CLI 调研 | ✅ 2026-10-22 | 结论：opencode 分支，插件钩子里有 `permission.ask`（可作答）；代价是往插件目录放 JS，且仍缺两项探针。见 `docs/codearts-investigation.md` |
 | 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | `Answer id=… decision=…`；待用户点一次卡片确认该行出现 |
 
 做 2–4 时一起看，避免三次改同一处样式。
