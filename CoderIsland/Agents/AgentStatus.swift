@@ -6,6 +6,7 @@ enum AgentType: String, CaseIterable, Identifiable {
     case claudeCode = "claude"
     case codex = "codex"
     case codebuddy = "codebuddy"
+    case trae = "trae"
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         case .claudeCode: return "Claude"
         case .codex: return "Codex"
         case .codebuddy: return "CodeBuddy"
+        case .trae: return "Trae"
         }
     }
 }
@@ -49,6 +51,7 @@ extension AgentType {
         case .claudeCode: return [.notify, .approve, .jump]
         case .codebuddy: return [.notify, .approve, .jump]
         case .codex: return [.notify, .jump]
+        case .trae: return [.notify, .jump]
         }
     }
 }

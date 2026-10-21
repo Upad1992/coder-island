@@ -786,6 +786,23 @@ enum ParserTests {
                     && !caps.contains(.approve)
             },
             LogicTestCase(
+                "Capability ceiling: Trae can notify and jump but never approve",
+                note: "ADR 0004: IDE Agent mode never runs hooks, so there is no channel to send a decision"
+            ) {
+                let caps = AgentType.trae.capabilities
+                return caps.contains(.notify)
+                    && caps.contains(.jump)
+                    && !caps.contains(.approve)
+            },
+            LogicTestCase(
+                "Trae defaults follow the capability ceiling",
+                note: "registration must not accidentally enable approve for Trae"
+            ) {
+                let defaults = AgentCapabilitySettings.defaultRegistrations
+                return defaults["capability.trae.approve"] == false
+                    && defaults["capability.trae.jump"] == true
+            },
+            LogicTestCase(
                 "Capability override narrows but never widens",
                 note: "a stale or hand-edited defaults value must not grant approve on a platform that cannot answer"
             ) {

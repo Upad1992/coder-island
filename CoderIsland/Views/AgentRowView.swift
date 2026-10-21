@@ -88,6 +88,15 @@ struct AgentRowView: View {
                     case .codebuddy:
                         CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                             .opacity(isDimmed ? 0.5 : 1)
+                    case .trae:
+                        // TODO(trae): dedicated pixel character. Until then, tint
+                        // CodeBuddy's sprite with Trae's brand purple so the two
+                        // rows don't look identical.
+                        CodeBuddyPixelChar(
+                            isAnimating: isActive,
+                            colorOverride: waitingColor ?? Color(red: 0.55, green: 0.34, blue: 0.95)
+                        )
+                        .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -283,6 +292,8 @@ struct SessionStatusIndicator: View {
         case .claudeCode: return Color(red: 0.85, green: 0.52, blue: 0.35)
         case .codex:      return Color(red: 0.25, green: 0.65, blue: 0.38)
         case .codebuddy:  return Color(red: 0.61, green: 0.55, blue: 1.00)
+        // TODO(trae): placeholder brand purple — revisit with the pixel character.
+        case .trae:       return Color(red: 0.55, green: 0.34, blue: 0.95)
         }
     }
 

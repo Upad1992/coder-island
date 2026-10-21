@@ -607,6 +607,12 @@ struct IslandView: View {
                     CodexPixelChar(isAnimating: false)
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: false)
+                case .trae:
+                    // TODO(trae): dedicated pixel character.
+                    CodeBuddyPixelChar(
+                        isAnimating: false,
+                        colorOverride: Color(red: 0.55, green: 0.34, blue: 0.95)
+                    )
                 }
             }
             .scaleEffect(0.9)
@@ -811,6 +817,7 @@ struct IslandView: View {
         case .claudeCode: return usageManager.claudeUsage
         case .codex:      return usageManager.codexUsage
         case .codebuddy:  return nil
+        case .trae:       return nil   // no usage source for Trae
         }
     }
 
@@ -822,6 +829,9 @@ struct IslandView: View {
             return usageButtonSize.width + usageButtonSpacing
         case .codebuddy:
             // No usage source for CodeBuddy, so no button is rendered.
+            return 0
+        case .trae:
+            // Same: Trae exposes no usage data.
             return 0
         }
     }
@@ -1223,6 +1233,12 @@ struct PendingTabStrip: View {
                 CodexPixelChar(isAnimating: false)
             case .codebuddy:
                 CodeBuddyPixelChar(isAnimating: false)
+            case .trae:
+                // TODO(trae): dedicated pixel character.
+                CodeBuddyPixelChar(
+                    isAnimating: false,
+                    colorOverride: Color(red: 0.55, green: 0.34, blue: 0.95)
+                )
             }
         }
         .scaleEffect(0.8)
@@ -1344,6 +1360,13 @@ struct CompactSpriteAndIndicator: View {
                     CodexPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                case .trae:
+                    // TODO(trae): dedicated pixel character. Tinted for now so
+                    // it doesn't read as a second CodeBuddy row.
+                    CodeBuddyPixelChar(
+                        isAnimating: isActive,
+                        colorOverride: waitingColor ?? Color(red: 0.55, green: 0.34, blue: 0.95)
+                    )
                 }
                 // Compact bar takes every sound event (no sessionId
                 // filter) since whichever session fires we want the

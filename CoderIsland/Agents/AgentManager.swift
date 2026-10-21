@@ -212,6 +212,10 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: codeBuddySessions)
             activeIds.formUnion(codeBuddySessions.map { $0.id })
 
+            let traeSessions = self.scanTraeSessions()
+            activeSessions.append(contentsOf: traeSessions)
+            activeIds.formUnion(traeSessions.map { $0.id })
+
             DispatchQueue.main.async {
                 for session in activeSessions {
                     session.completionMarker = self.stableCompletionMarker(for: session)
@@ -271,6 +275,20 @@ class AgentManager: ObservableObject {
                             // of truth for this platform.
                             if session.agentType == .codebuddy {
                                 return self.sessions[idx].status
+                            }
+                            // Trae has no hooks at all, so the snapshot watcher
+                            // is the only source of truth and must be allowed
+                            // to move the status in both directions (a new turn
+                            // genuinely does .justFinished → .running). The one
+                            // thing it must not do is resurrect a card the user
+                            // already acknowledged.
+                            if session.agentType == .trae {
+                                if session.status.isRecentlyFinished,
+                                   incomingCompletionMarker != nil,
+                                   self.sessions[idx].acknowledgedCompletionMarker == incomingCompletionMarker {
+                                    return .idle
+                                }
+                                return session.status
                             }
                             if session.status.isRecentlyFinished,
                                incomingCompletionMarker != nil,
@@ -1241,6 +1259,53 @@ class AgentManager: ObservableObject {
     /// and status comes from hooks anyway. A newly discovered session is
     /// `.idle` until its first hook event — defaulting to `.running` would
     /// leave a permanently spinning row for a session that is merely open.
+    /// Trae CN: polled from snapshot tags — no hooks are involved (ADR 0004).
+    /// A turn with a `before-chat-turn` tag but no matching `after-` is still
+    /// running; the newest `after-` is the turn that just finished.
+    private func scanTraeSessions() -> [AgentSession] {
+        let now = Date()
+        let launchedAt = monitorStartedAt
+        // A finished turn stays on the card for ten minutes, then the session
+        // is dropped so old work doesn't accumulate in the list.
+        let staleAfter: TimeInterval = 600
+        // A session left in `running` by a crash or a sleep should not show up
+        // as live work hours later.
+        let liveWindow: TimeInterval = 1800
+
+        return TraeSnapshotReader.readAll().compactMap { snapshot in
+            let status: AgentStatus
+            if snapshot.running {
+                guard let activity = snapshot.lastActivityAt,
+                      now.timeIntervalSince(activity) < liveWindow else { return nil }
+                status = .running
+            } else if let finishedAt = snapshot.finishedAt,
+                      finishedAt > launchedAt,
+                      now.timeIntervalSince(finishedAt) < staleAfter {
+                status = .justFinished
+            } else {
+                return nil
+            }
+
+            // Missing workspace is expected when the session never touched the
+            // sandbox; degrade to a bare name instead of dropping the card.
+            let name = snapshot.workspace
+                .map { ($0 as NSString).lastPathComponent }
+                ?? "Trae"
+
+            return AgentSession(
+                id: "trae-\(snapshot.sessionId)",
+                agentType: .trae,
+                pid: 0,
+                taskName: name,
+                subtitle: snapshot.workspace,
+                status: status,
+                terminalApp: "Trae CN",
+                workingDirectory: snapshot.workspace,
+                completionMarker: snapshot.finishedTurnId
+            )
+        }
+    }
+
     private func scanCodeBuddySessions() -> [AgentSession] {
         let sessionsDir = codebuddyDir.appendingPathComponent("sessions")
         guard let files = try? FileManager.default.contentsOfDirectory(
@@ -2177,4 +2242,128 @@ struct CodeBuddySessionRecord: Equatable {
     let cwd: String
     /// Milliseconds since epoch, as CodeBuddy writes it. 0 when absent.
     let startedAt: Double
+}
+
+// MARK: - Trae CN snapshot polling
+
+/// One Trae session as seen through its snapshot git tags. Trae exposes no
+/// usable hook channel (ADR 0004), so one tag per chat turn is the only
+/// lifecycle signal it gives us.
+struct TraeSnapshot {
+    let sessionId: String
+    /// A turn has a `before-chat-turn` tag but no matching `after-`.
+    let running: Bool
+    let finishedTurnId: String?
+    let finishedAt: Date?
+    /// Newest tag mtime in this session — used to age out sessions that were
+    /// left stuck in `running` by a Trae crash or a machine sleep.
+    let lastActivityAt: Date?
+    let workspace: String?
+}
+
+enum TraeSnapshotReader {
+    static let moduleRoot = NSHomeDirectory()
+        + "/Library/Application Support/Trae CN/ModularData/ai-agent"
+    static let beforePrefix = "before-chat-turn-"
+    static let afterPrefix = "after-chat-turn-"
+
+    static func readAll() -> [TraeSnapshot] {
+        let fm = FileManager.default
+        let snapshotRoot = moduleRoot + "/snapshot"
+        guard let ids = try? fm.contentsOfDirectory(atPath: snapshotRoot) else { return [] }
+
+        let projectIds = projectIdMap()
+        var result: [TraeSnapshot] = []
+        result.reserveCapacity(ids.count)
+
+        for sessionId in ids {
+            let tagsPath = snapshotRoot + "/" + sessionId + "/v2/.git/refs/tags"
+            guard let files = try? fm.contentsOfDirectory(atPath: tagsPath) else { continue }
+
+            var started: [String: Date] = [:]
+            var finished: [String: Date] = [:]
+            for file in files {
+                let path = tagsPath + "/" + file
+                if file.hasPrefix(beforePrefix) {
+                    let turnId = String(file.dropFirst(beforePrefix.count))
+                    let attrs = try? fm.attributesOfItem(atPath: path)
+                    started[turnId] = (attrs?[.modificationDate] as? Date) ?? .distantPast
+                } else if file.hasPrefix(afterPrefix) {
+                    let turnId = String(file.dropFirst(afterPrefix.count))
+                    let attrs = try? fm.attributesOfItem(atPath: path)
+                    finished[turnId] = (attrs?[.modificationDate] as? Date) ?? .distantPast
+                }
+            }
+
+            let running = started.keys.contains { finished[$0] == nil }
+            let latest = finished.max { $0.value < $1.value }
+            let lastActivity = (Array(started.values) + Array(finished.values)).max()
+            result.append(TraeSnapshot(
+                sessionId: sessionId,
+                running: running,
+                finishedTurnId: latest?.key,
+                finishedAt: latest?.value,
+                lastActivityAt: lastActivity,
+                workspace: workspacePath(sessionId: sessionId, projectIds: projectIds)
+            ))
+        }
+        return result
+    }
+
+    /// Trae keeps the sandbox grant under the *project* id, not the session id.
+    /// The only place that links the two is the renderer's Handoff log line:
+    ///   [Handoff] stage=entry_state_evaluated payload={"sessionId":…,"sessionLocalProjectId":…}
+    /// Only the newest log directory is read — older runs belong to sessions
+    /// the watcher has already aged out.
+    static func projectIdMap(tailBytes: Int = 262_144) -> [String: String] {
+        let logsRoot = NSHomeDirectory() + "/Library/Application Support/Trae CN/logs"
+        guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: logsRoot),
+              let newest = dirs.filter({ $0.hasPrefix("20") }).max() else { return [:] }
+        let logPath = logsRoot + "/" + newest + "/window1/renderer.log"
+        guard let handle = FileHandle(forReadingAtPath: logPath) else { return [:] }
+        defer { try? handle.close() }
+
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
+        try? handle.seek(toOffset: start)
+        guard let data = try? handle.readToEnd() else { return [:] }
+        let text = String(decoding: data, as: UTF8.self)
+
+        var map: [String: String] = [:]
+        for line in text.split(separator: "\n") where line.contains("entry_state_evaluated") {
+            guard let marker = line.range(of: "payload=") else { continue }
+            let jsonPart = String(line[marker.upperBound...])
+            guard let object = try? JSONSerialization.jsonObject(with: Data(jsonPart.utf8)) as? [String: Any],
+                  let sessionId = object["sessionId"] as? String,
+                  let projectId = object["sessionLocalProjectId"] as? String,
+                  !projectId.isEmpty else { continue }
+            map[sessionId] = projectId
+        }
+        return map
+    }
+
+    /// Walks session id → project id → sandbox grant. Falls back to the session
+    /// id itself, which covers the case where Trae wrote the grant under it.
+    static func workspacePath(sessionId: String, projectIds: [String: String]) -> String? {
+        var candidates = [sessionId]
+        if let projectId = projectIds[sessionId] { candidates.insert(projectId, at: 0) }
+        for candidate in candidates {
+            if let workspace = workspaceFromSandbox(candidate) { return workspace }
+        }
+        return nil
+    }
+
+    /// Trae records which workspaces it granted the sandbox access to. Absent
+    /// when a session never touched the sandbox — callers must degrade rather
+    /// than drop the notification.
+    static func workspaceFromSandbox(_ projectId: String) -> String? {
+        let path = moduleRoot + "/sandbox/" + projectId + ".json"
+        guard let data = FileManager.default.contents(atPath: path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let permissions = object["permission"] as? [[String: Any]] else { return nil }
+        for permission in permissions where permission["dir_type"] as? String == "workspace" {
+            if let workspace = permission["file_inherit_user"] as? String { return workspace }
+        }
+        return nil
+    }
 }
