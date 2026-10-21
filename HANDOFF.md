@@ -7,9 +7,10 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；HEAD = `418c5ad`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的两次提交还没合并进去）
+- 开发分支 `feat/multi-agent-notch`；HEAD = `73deff6`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
   （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
-- 本会话新增两个提交：`4a42789 fix(views)` 文案修复、`418c5ad docs(spec)` 设计与文案文档
+- 本会话新增提交：`4a42789 fix(views)` 文案修复、`418c5ad docs(spec)` 设计与文案文档、
+  `73deff6 fix(ax)` 辅助功能改为按需请求
 - **阶段 0–5 全部完成并经用户真机验收**；阶段 6（视觉）三项都已押后，阶段 7（CodeArts）待办
 - 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
 - 本机：macOS 15.8.1、Xcode 16.4、Swift 语言模式 5.0
@@ -23,15 +24,17 @@ xcodebuild -scheme CoderIsland -configuration Debug -derivedDataPath /tmp/ci-bui
 grep -E "\*\* BUILD (SUCCEEDED|FAILED) \*\*" /tmp/ci-build.log
 
 # 安装（app 在跑时先杀，避免半替换）
+# 用 ditto 原地覆盖，不要 rm -rf 后 cp -R：整包删除会让 bundle 身份变新，
+# TCC 可能把它当成另一个应用，辅助功能授权就废了（2026-10-21 踩过）
 pkill -x "Coder Island"; sleep 1
-rm -rf "/Applications/Coder Island.app"
-cp -R "/tmp/ci-build-signed/Build/Products/Debug/Coder Island.app" "/Applications/Coder Island.app"
+ditto "/tmp/ci-build-signed/Build/Products/Debug/Coder Island.app" "/Applications/Coder Island.app"
 rm -f ~/.coder-island/hook.sock
-open -a "/Applications/Coder Island.app"
 
-# 回归测试（当前 42/42）
+# 回归测试要在 open 之前跑（此时 app 没在跑，不会顶掉 socket）
 timeout 10 "/Applications/Coder Island.app/Contents/MacOS/Coder Island" --run-parser-tests >/dev/null 2>&1
 rg "passed, " ~/Library/Logs/CoderIsland/parser-tests.log | tail -1
+
+open -a "/Applications/Coder Island.app"
 ```
 
 ⚠️ **app 正在运行时不要直接跑 `--run-parser-tests`** —— 第二个实例会顶掉 hook socket，
@@ -161,6 +164,14 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 6. **工作流的 `parallel`/`pipeline` 单次最多 50 项**：超了直接抛 `parallel: too many items (155); max is 50`，
    **整轮无产出**（不是截断，是全废）。一条一条 `agent()` 的批量核对要先按 50 分块。
    2026-10-21 因此白跑 46 分钟。
+7. **辅助功能每次重建后重新弹窗，且一次打包会弹两次**：签名身份其实是稳定的
+   （DR = `identifier + certificate leaf`，`codesign --verify` 通过），所以不是重签导致。
+   真正的原因是「启动时无条件请求」（旧 `AppDelegate.requestAccessibilityPermissionIfNeeded`），
+   叠加两件事：① 安装用 `rm -rf` + `cp -R` 换掉了 bundle 身份，TCC 视为新应用；
+   ② `--run-parser-tests` 的测试实例也是完整 app，同样会请求一次。
+   现已改成**按需请求**（只在跳 Warp / Ghostty 时，见 `AgentStatus.swift` 的
+   `requestAccessibilityForTabMatchingIfNeeded`），安装也改成 `ditto` 原地覆盖。
+   注意：**iTerm2 / Terminal 走 AppleScript，根本不需要这个权限**。
 
 ## 8. 下一步：等用户提交互问题
 
@@ -206,6 +217,6 @@ AK/SK 的 shell function；调研性质与阶段 5.1 同构。
 
 - `~/.codebuddy/settings.json`：我们的 4 条 hook + 用户自己的 bark 3 条，并存无重复
 - 原始备份：`/tmp/codebuddy-backups/20261020-224926/settings.json`（`/tmp` 重启即失效）
-- 已安装的 app = `418c5ad` 的构建（2026-10-21 18:15 构建，含文案修复），正在运行；回归 42/42
+- 已安装的 app = `73deff6` 的构建（原地 `ditto` 覆盖，含按需请求辅助功能），正在运行；回归 42/42
 - 装完后实测 hook 链路正常：`hook-ingress.log` 尾部有安装后的 `PermissionRequest` 与 `PostToolUse` 记录
 - 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
