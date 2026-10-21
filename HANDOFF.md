@@ -7,9 +7,10 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；HEAD = `232fd06`，`stable` 与之同一提交，已打 tag **`v0.5-trae`**
+- 开发分支 `feat/multi-agent-notch`；HEAD = `418c5ad`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的两次提交还没合并进去）
   （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
-- **阶段 0 / 1 / 2 / 3 / 4 / 5 全部完成并经用户真机验收**；剩余：阶段 6（视觉，P2）、阶段 7（CodeArts，待办）
+- 本会话新增两个提交：`4a42789 fix(views)` 文案修复、`418c5ad docs(spec)` 设计与文案文档
+- **阶段 0–5 全部完成并经用户真机验收**；阶段 6（视觉）三项都已押后，阶段 7（CodeArts）待办
 - 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
 - 本机：macOS 15.8.1、Xcode 16.4、Swift 语言模式 5.0
 
@@ -163,6 +164,10 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 
 ## 8. 下一步：等用户提交互问题
 
+**新会话从这里接手。当前没有进行中的任务**——上一项（阶段 6.1 提取 + 文案盘点）已收尾并提交，
+app 已换上最新构建。下一项取决于用户：他会用一段时间后指出「哪里难用 / UI 交互哪里不好」，
+那时按他提的具体问题改，不要重新翻设计规格表自己发挥。
+
 **2026-10-21 会话的裁定（重要，别按旧计划直接动手）**：
 
 - **视觉改动全部押后。** 用户明确：不追求「接近参考仓库」，外圆角/色晕/胶囊按钮/字重
@@ -173,18 +178,18 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - **探索参考仓库不在本会话做**：改用一段自包含提示词，由用户在独立会话执行后贴回结果。
   提示词模板见 `docs/adr/0005-delegate-reference-repo-exploration.md` 附录 A。
 
-已产出（均未提交，等用户审）：
+已产出并已提交（`418c5ad`）：
 
 | 文件 | 内容 |
 |---|---|
-| `docs/design-spec.md` | 从 coucou 提取的 8 维设计参数，含「现状 → 参考」差值与落点。**仅供将来参考，不是待办** |
+| `docs/design-spec.md` | 从 coucou 提取的 8 维设计参数 + 逐条核对记录。**仅供将来参考，不是待办** |
 | `docs/copy-zh.md` | 英文现状 + 中文备选 + 术语规则 + 英文一致性问题清单。加切换时直接取用 |
 
 `design-spec.md` 里的关键事实（免得下次重查）：参考源面板是 `Color.black` 不透明 + 卡片底部
 径向色晕（`#141518` 底、圆角 20、描边 white 0.035）；展开与收起是两条曲线
 （`spring(0.5, 0.72)` / `timingCurve(0.45,0,0.2,1,0.34)`）；卡片上**没有**项目路径，只有项目名 + 8pt 色点。
 
-**本会话唯一落地的代码改动**（`fix` 级）：
+**本会话唯一落地的代码改动**（已提交 `4a42789`，并已装到 `/Applications`）：
 
 - `NotchView.swift` 空态文案 `Start Claude Code or Codex CLI` → `Start an agent`（两处），
   原文案只提两个平台，实际支持四个
@@ -201,5 +206,6 @@ AK/SK 的 shell function；调研性质与阶段 5.1 同构。
 
 - `~/.codebuddy/settings.json`：我们的 4 条 hook + 用户自己的 bark 3 条，并存无重复
 - 原始备份：`/tmp/codebuddy-backups/20261020-224926/settings.json`（`/tmp` 重启即失效）
-- 已安装的 app 是阶段 5 的最终构建（v0.5-trae），正在运行；回归测试 42/42
+- 已安装的 app = `418c5ad` 的构建（2026-10-21 18:15 构建，含文案修复），正在运行；回归 42/42
+- 装完后实测 hook 链路正常：`hook-ingress.log` 尾部有安装后的 `PermissionRequest` 与 `PostToolUse` 记录
 - 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
