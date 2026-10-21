@@ -51,8 +51,8 @@
 
 | 平台 | 权限卡 | 提问卡 |
 |---|---|---|
-| Claude Code | 有 | 有 |
-| CodeBuddy | 有 | 无（它的提问作为权限卡出现） |
+| Claude Code | 有 | 有（可作答） |
+| CodeBuddy | 有 | 有，但**只读**：能看问题与选项、点击跳回终端，不能作答 |
 | Codex | 无 | 无（hooks 未启用，状态来自会话扫描） |
 | Trae CN | 无 | 无（无 hook，只有轮询「一轮结束」） |
 
@@ -61,6 +61,6 @@
 1. 同一个 `×` 图标在两类卡上语义不同：权限卡是「撤回」，提问卡是「拒绝」。这是 CLI 语义决定的，不是实现疏漏。
 2. Claude Code 上权限卡的 `×` 没有信息价值——终端里那份对话框本来就一直在；该卡片的 tooltip（"Dismiss here and answer in the terminal instead"）与实际不符。
 3. Claude Code 上用户在自己的对话框里答完之后，我们无法把那次工具调用关联回卡片，卡片会滞留到 TTL。原因是它的 `PermissionRequest` 不带 `tool_use_id`。
-4. CodeBuddy 的提问不产生提问卡，会渲染成权限卡（它的 `PermissionRequest` 只挂了通配 matcher，没有 AskUserQuestion 专用分支）。
+4. CodeBuddy 的提问不走 `PermissionRequest`，只靠 `Notification`（`notification_type=permission_prompt`）发现，因此没有回传通道；卡片只读，撤卡靠 `PostToolUse(AskUserQuestion)` 或 TTL。
 
 第 2、3 条属于交互问题，处理时机见 `SRS.md` 阶段 6。
