@@ -234,9 +234,10 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 4. ~~探针：卡片挂着时终端里有无原生对话框~~ → **已验：有，两者同时存在**（ADR 0006
    「平台不对称」末尾，含日志证据）。
 
-**TTL 集成路径没被观测到过**：`pendingRequestTTLSeconds` 本机是 **300**（不是默认 120），
-148s 那次没到点，所以 `reason=ttl` 从未在真机上出现过。纯函数有单测，清扫器走的是同一条
-`retire`，风险低但未实测。
+**TTL 到期路径已实测（2026-10-21）**：`pendingRequestTTLSeconds` 本机是 **300**（不是默认 120）。
+造一张卡并保持连接不动，`13:25:48 → 13:30:52` 出现 `Retire ... reason=ttl age=303s`，
+与「TTL 300 + 清扫器 10 秒一拍」吻合。四条撤卡路径至此都有真机证据：
+`dismissed` / `peer-gone` / `tool-completed` / `ttl`。
 
 ### 8.1 Claude Code `/clear` 验收复述
 

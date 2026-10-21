@@ -118,6 +118,7 @@ Claude Code 的 `PermissionRequest` 不带这个字段，它的卡 `toolUseId` �
 |---|---|---|---|
 | 2026-10-21 | 4（混合法） | PASS | sid=d3fea4b1；`PermissionRequest 13:19:33` → 真实 `PostToolUse(Read) 13:19:43` → 窗口内无 `Retire`，两张截图卡片均在；收尾 `reason=peer-gone age=148s` 由清理合成客户端触发 |
 | 2026-10-21 | 1 / 2 / 3 | SKIP | `permissions.defaultMode=auto`，长命令被直接放行，造不出「一个被门挡、另一个在跑」 |
+| 2026-10-21 | TTL（非本文件策略） | PASS | `13:25:48 PermissionRequest` → `13:30:52 Retire reason=ttl age=303s`，本机 TTL 为 300 秒、清扫 10 秒一拍 |
 
 ## 5. 取证
 
