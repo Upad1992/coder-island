@@ -646,7 +646,7 @@ enum ParserTests {
                     hookId: "conv-new",
                     hookPid: 900,
                     liveIds: ["conv-new", "conv-old"],
-                    claudeSessionIdByPid: [900: "conv-old"]
+                    sessionIdByPid: [900: "conv-old"]
                 )
                 return resolved == "conv-new"
             },
@@ -658,7 +658,7 @@ enum ParserTests {
                     hookId: "conv-after-clear",
                     hookPid: 900,
                     liveIds: ["conv-old"],
-                    claudeSessionIdByPid: [900: "conv-old"]
+                    sessionIdByPid: [900: "conv-old"]
                 )
                 return resolved == "conv-old"
             },
@@ -670,7 +670,7 @@ enum ParserTests {
                     hookId: "conv-unknown",
                     hookPid: nil,
                     liveIds: ["conv-old"],
-                    claudeSessionIdByPid: [900: "conv-old"]
+                    sessionIdByPid: [900: "conv-old"]
                 )
                 return resolved == "conv-unknown"
             },
@@ -682,7 +682,7 @@ enum ParserTests {
                     hookId: "conv-unknown",
                     hookPid: 12345,
                     liveIds: ["conv-old"],
-                    claudeSessionIdByPid: [900: "conv-old"]
+                    sessionIdByPid: [900: "conv-old"]
                 )
                 return resolved == "conv-unknown"
             },

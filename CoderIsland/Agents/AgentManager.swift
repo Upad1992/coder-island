@@ -90,10 +90,10 @@ class AgentManager: ObservableObject {
         hookId: String,
         hookPid: Int32?,
         liveIds: Set<String>,
-        claudeSessionIdByPid: [Int32: String]
+        sessionIdByPid: [Int32: String]
     ) -> String {
         if liveIds.contains(hookId) { return hookId }
-        if let pid = hookPid, let canonical = claudeSessionIdByPid[pid] { return canonical }
+        if let pid = hookPid, let canonical = sessionIdByPid[pid] { return canonical }
         return hookId
     }
 
@@ -106,15 +106,24 @@ class AgentManager: ObservableObject {
     func canonicalSessionId(hookId: String, hookPid: Int32?) -> String {
         let resolve = { [weak self] () -> String in
             guard let self = self else { return hookId }
-            var byPid: [Int32: String] = [:]
+            // Two rows can briefly share a pid (a row keeps the old pid until
+            // the next scan merges it, and embedded sessions have their own
+            // row). Picking either one would attach the card to the wrong
+            // session, which is worse than leaving it as an orphan, so an
+            // ambiguous pid simply does not participate.
+            var idsByPid: [Int32: Set<String>] = [:]
             for session in self.sessions where session.pid > 0 {
-                byPid[session.pid] = session.id
+                idsByPid[session.pid, default: []].insert(session.id)
+            }
+            var byPid: [Int32: String] = [:]
+            for (pid, ids) in idsByPid where ids.count == 1 {
+                byPid[pid] = ids.first
             }
             let resolved = AgentManager.resolveSessionIdentity(
                 hookId: hookId,
                 hookPid: hookPid,
                 liveIds: Set(self.sessions.map { $0.id }),
-                claudeSessionIdByPid: byPid
+                sessionIdByPid: byPid
             )
             if resolved != hookId {
                 debugLog("[Session] hook id \(hookId.prefix(8)) -> session \(resolved.prefix(8)) via pid \(hookPid ?? 0)")
