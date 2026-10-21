@@ -7,7 +7,7 @@
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；HEAD = `0320e4e`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
+- 开发分支 `feat/multi-agent-notch`；HEAD = `dd5f998`（`stable` 停在 `232fd06` / tag **`v0.5-trae`**，本会话的提交还没合并进去）
   （历史 tag：`v0.1`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`）
 - 本会话新增提交（按时间）：
   `4a42789 fix(views)` 文案修复 · `418c5ad docs(spec)` 设计/文案文档 · `73deff6 fix(ax)` 辅助功能按需请求 ·
