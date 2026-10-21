@@ -18,6 +18,11 @@ class HookServer {
     var onPermissionRequest: ((PermissionRequest) -> Void)?
     var onAskQuestion: ((AskRequest) -> Void)?
 
+    /// Resolves the session id a hook reported onto the id this app keys the
+    /// session by. Set by `AppDelegate`; `nil` means "take it as reported",
+    /// which is the pre-/clear behaviour.
+    var canonicalSessionId: ((String, Int32?) -> String)?
+
     /// Invoked when a pending request is dropped by the expiry sweeper.
     /// Without this the connection is closed but the banner stays on
     /// screen, and every button on it is a no-op because the entry is
@@ -74,7 +79,11 @@ class HookServer {
         }
 
         let requestId = UUID().uuidString
-        let sessionId = json["session_id"] as? String ?? json["sessionId"] as? String ?? "unknown"
+        let reportedSessionId = json["session_id"] as? String ?? json["sessionId"] as? String ?? "unknown"
+        // The hook reports the conversation id; after /clear that is no longer
+        // the id the session row uses. Let the owner resolve it (by id, then by
+        // the reporting process' pid) so the card lands on the right row.
+        let sessionId = canonicalSessionId?(reportedSessionId, hookPid) ?? reportedSessionId
 
         // CodeBuddy gets its own launcher script so the reply can be framed
         // per platform (its `message` replaces the whole denial reason, while

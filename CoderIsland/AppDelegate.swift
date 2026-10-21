@@ -100,6 +100,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.islandWindow?.viewModel.addAsk(request)
         }
 
+        // Hook events carry the conversation id, which stops matching the
+        // session row after the user runs /clear. The manager resolves it by
+        // pid in that case (see AgentManager.canonicalSessionId).
+        server.canonicalSessionId = { [weak self] hookId, hookPid in
+            self?.agentManager.canonicalSessionId(hookId: hookId, hookPid: hookPid) ?? hookId
+        }
+
         // The sweeper drops stale requests on its own; take the banner
         // down too, otherwise it stays clickable while every button is
         // already a no-op.

@@ -68,6 +68,56 @@ class AgentManager: ObservableObject {
     //
     // Subagent events (with a non-empty `agentId`) are currently ignored
     // here — main-agent-only updates keep the existing session model clean.
+    // MARK: - Session identity
+    //
+    // A hook reports the id of the *conversation*, and normally that is the id
+    // this app keys the session by. The two diverge after `/clear`: Claude Code
+    // keeps the same process but starts a new conversation id, so every event
+    // arrives with an id no session row is keyed by — the card then renders as
+    // an orphan. The process pid survives that boundary, which is why the
+    // launcher reports `$PPID` (see HookInstaller).
+
+    /// Pure matcher, unit-tested in ParserTests.
+    ///
+    /// - Exact id match wins: that is the normal path and lets a genuinely new
+    ///   session stay separate even if it happens to share a pid.
+    /// - Otherwise fall back to the pid of the process that reported the event.
+    /// - Otherwise return the id untouched, so the caller still produces the
+    ///   orphan card it always did instead of attaching to the wrong session.
+    static func resolveSessionIdentity(
+        hookId: String,
+        hookPid: Int32?,
+        liveIds: Set<String>,
+        claudeSessionIdByPid: [Int32: String]
+    ) -> String {
+        if liveIds.contains(hookId) { return hookId }
+        if let pid = hookPid, let canonical = claudeSessionIdByPid[pid] { return canonical }
+        return hookId
+    }
+
+    /// Main-queue entry point for `HookServer`.
+    func canonicalSessionId(hookId: String, hookPid: Int32?) -> String {
+        let resolve = { [weak self] () -> String in
+            guard let self = self else { return hookId }
+            var byPid: [Int32: String] = [:]
+            for session in self.sessions where session.agentType == .claudeCode && session.pid > 0 {
+                byPid[session.pid] = session.id
+            }
+            let resolved = AgentManager.resolveSessionIdentity(
+                hookId: hookId,
+                hookPid: hookPid,
+                liveIds: Set(self.sessions.map { $0.id }),
+                claudeSessionIdByPid: byPid
+            )
+            if resolved != hookId {
+                debugLog("[Session] hook id \(hookId.prefix(8)) -> session \(resolved.prefix(8)) via pid \(hookPid ?? 0)")
+            }
+            return resolved
+        }
+        if Thread.isMainThread { return resolve() }
+        return DispatchQueue.main.sync(execute: resolve)
+    }
+
     func applyHookEvent(
         eventName: String,
         sessionId: String,

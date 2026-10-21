@@ -639,6 +639,54 @@ enum ParserTests {
                     && AgentSession.normalizedTTYPath(fromPSOutput: "   \n") == nil
             },
             LogicTestCase(
+                "Hook session id is used as-is when a session row already has it",
+                note: "the normal path — an exact id match must win even if the pid points elsewhere"
+            ) {
+                let resolved = AgentManager.resolveSessionIdentity(
+                    hookId: "conv-new",
+                    hookPid: 900,
+                    liveIds: ["conv-new", "conv-old"],
+                    claudeSessionIdByPid: [900: "conv-old"]
+                )
+                return resolved == "conv-new"
+            },
+            LogicTestCase(
+                "After /clear the pid re-attaches the event to the existing row",
+                note: "the exact bug this change fixes: new conversation id, same process"
+            ) {
+                let resolved = AgentManager.resolveSessionIdentity(
+                    hookId: "conv-after-clear",
+                    hookPid: 900,
+                    liveIds: ["conv-old"],
+                    claudeSessionIdByPid: [900: "conv-old"]
+                )
+                return resolved == "conv-old"
+            },
+            LogicTestCase(
+                "Unknown session id without a pid stays untouched",
+                note: "old launcher scripts send no pid; must keep the orphan-card behaviour, not guess"
+            ) {
+                let resolved = AgentManager.resolveSessionIdentity(
+                    hookId: "conv-unknown",
+                    hookPid: nil,
+                    liveIds: ["conv-old"],
+                    claudeSessionIdByPid: [900: "conv-old"]
+                )
+                return resolved == "conv-unknown"
+            },
+            LogicTestCase(
+                "Known pid mapping only applies to a pid we actually track",
+                note: "a hook from some other process must not hijack a session"
+            ) {
+                let resolved = AgentManager.resolveSessionIdentity(
+                    hookId: "conv-unknown",
+                    hookPid: 12345,
+                    liveIds: ["conv-old"],
+                    claudeSessionIdByPid: [900: "conv-old"]
+                )
+                return resolved == "conv-unknown"
+            },
+            LogicTestCase(
                 "Cancelling a question denies it instead of leaving it pending",
                 note: "an empty reply keeps Claude waiting; a deny is the ESC-equivalent"
             ) {
