@@ -592,6 +592,35 @@ enum ParserTests {
                     )
             },
             LogicTestCase(
+                "CodeBuddy PreToolUse payload alone yields a question card",
+                note: "measured 2026-10-21: tool_use_id + full questions array, so the transcript is no longer the source"
+            ) {
+                // Shape copied from ~/Library/Logs/CoderIsland/hook-payloads.log.
+                let toolInput: [String: Any] = [
+                    "questions": [[
+                        "header": "测试题",
+                        "question": "这是一个测试问题，选一个即可？",
+                        "options": [
+                            ["label": "选项一", "description": "第一个测试选项"],
+                            ["label": "选项二", "description": "第二个测试选项"],
+                        ],
+                    ]]
+                ]
+                guard let fields = HookServer.questionFields(from: toolInput) else { return false }
+                return fields.header == "测试题"
+                    && fields.title == "[测试题] 这是一个测试问题，选一个即可？"
+                    && fields.options.count == 2
+                    && fields.options.first?.label == "选项一"
+                    && !fields.multiSelect
+            },
+            LogicTestCase(
+                "Tool input without a questions array is not a card",
+                note: "every other PreToolUse payload reaches the same handler; it must not produce an empty card"
+            ) {
+                HookServer.questionFields(from: ["command": "ls"]) == nil
+                    && HookServer.questionFields(from: ["questions": [[String: Any]]()]) == nil
+            },
+            LogicTestCase(
                 "The last conversation a process reported wins",
                 note: "after /clear only hooks know the new conversation; the session file keeps the old id"
             ) {
@@ -826,7 +855,8 @@ enum ParserTests {
                 let merged = HookInstaller.mergingCodeBuddyHooks(
                     into: existing,
                     permissionCommand: "/x/coder-island-permission",
-                    eventCommand: "/x/coder-island-event"
+                    eventCommand: "/x/coder-island-event",
+                    preToolUseCommand: "/x/coder-island-cb-event"
                 )
                 let notificationEntries = merged["Notification"] as? [[String: Any]] ?? []
                 let preToolEntries = merged["PreToolUse"] as? [[String: Any]] ?? []
@@ -835,13 +865,18 @@ enum ParserTests {
                     .first?["command"] as? String
                 let preservedPreTool = (preToolEntries.first?["hooks"] as? [[String: Any]])?
                     .first?["command"] as? String
+                let ourPreTool = preToolEntries.count == 2 ? preToolEntries[1] : nil
+                let ourPreToolCommand = (ourPreTool?["hooks"] as? [[String: Any]])?
+                    .first?["command"] as? String
 
                 // Ours is added alongside theirs; the user's entries must stay
                 // first and untouched — they share the same file.
                 return notificationEntries.count == 2
                     && preserved == barkCommand
-                    && preToolEntries.count == 1
+                    && preToolEntries.count == 2
                     && preservedPreTool == barkCancelCommand
+                    && (ourPreTool?["matcher"] as? String) == "AskUserQuestion"
+                    && ourPreToolCommand == "/x/coder-island-cb-event"
                     && permissionEntries.count == 1
                     && HookInstaller.isCoderIslandEntry(permissionEntries[0])
             },
@@ -852,18 +887,22 @@ enum ParserTests {
                 let once = HookInstaller.mergingCodeBuddyHooks(
                     into: [:],
                     permissionCommand: "/x/coder-island-permission",
-                    eventCommand: "/x/coder-island-event"
+                    eventCommand: "/x/coder-island-event",
+                    preToolUseCommand: "/x/coder-island-cb-event"
                 )
                 let twice = HookInstaller.mergingCodeBuddyHooks(
                     into: once,
                     permissionCommand: "/x/coder-island-permission",
-                    eventCommand: "/x/coder-island-event"
+                    eventCommand: "/x/coder-island-event",
+                    preToolUseCommand: "/x/coder-island-cb-event"
                 )
                 let permissionCount = (twice["PermissionRequest"] as? [[String: Any]])?.count ?? -1
+                let preToolCount = (twice["PreToolUse"] as? [[String: Any]])?.count ?? -1
                 let eventCounts = HookInstaller.codebuddyEventHookNames.map {
                     (twice[$0] as? [[String: Any]])?.count ?? -1
                 }
-                return permissionCount == 1 && eventCounts.allSatisfy { $0 == 1 }
+                return permissionCount == 1 && preToolCount == 1
+                    && eventCounts.allSatisfy { $0 == 1 }
             },
             LogicTestCase(
                 "Allow-always suggestion parses Claude's shape",

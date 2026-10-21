@@ -190,31 +190,15 @@ class HookServer {
                 pid: hookPid
             )
             let toolInput = json["tool_input"] as? [String: Any] ?? json
-            var question = "Question from Claude"
-            var header = ""
-            var options: [(label: String, description: String)] = []
-            var multiSelect = false
-
-            if let questions = toolInput["questions"] as? [[String: Any]],
-               let first = questions.first {
-                question = first["question"] as? String ?? question
-                header = first["header"] as? String ?? ""
-                multiSelect = first["multiSelect"] as? Bool ?? false
-                if let opts = first["options"] as? [[String: Any]] {
-                    options = opts.compactMap { opt in
-                        guard let label = opt["label"] as? String else { return nil }
-                        return (label: label, description: opt["description"] as? String ?? "")
-                    }
-                }
-            }
+            let fields = HookServer.questionFields(from: toolInput)
 
             let request = AskRequest(
                 id: requestId,
                 sessionId: sessionId,
-                question: header.isEmpty ? question : "[\(header)] \(question)",
-                header: header,
-                options: options,
-                multiSelect: multiSelect
+                question: fields?.title ?? "Question from Claude",
+                header: fields?.header ?? "",
+                options: fields?.options ?? [],
+                multiSelect: fields?.multiSelect ?? false
             )
 
             pendingRequests[requestId] = PendingRequest(
@@ -228,18 +212,26 @@ class HookServer {
                 toolUseId: toolUseId,
                 peer: peer
             )
-            debugLog("[HookServer] Ask request created: id=\(requestId) q=\(question) opts=\(options.count)")
+            debugLog("[HookServer] Ask request created: id=\(requestId) q=\(request.question) opts=\(request.options.count)")
 
             DispatchQueue.main.async {
                 debugLog("[HookServer] Calling onAskQuestion callback")
                 self.onAskQuestion?(request)
             }
 
-        case "event":
+        case "event", "event-cb":
             // Generic lifecycle event relay for PreToolUse / PostToolUse /
             // PostToolUseFailure / Stop / StopFailure / UserPromptSubmit.
             // These don't need to wait for a UI decision — respond with an
             // empty hook output immediately so Claude Code is never blocked.
+            //
+            // `event-cb` is the same relay, delivered by CodeBuddy's launcher.
+            // The action is the only part of the wire that states which CLI
+            // sent the payload, and it is what lets `PreToolUse` mean
+            // "a question is on screen" on one platform without meaning that
+            // on the other: Claude's AskUserQuestion reaches us as a real
+            // `ask` request and must not also become a notice card.
+            let isCodeBuddyEvent = action == "event-cb"
             let eventName = json["hook_event_name"] as? String ?? ""
             let agentId = json["agent_id"] as? String
             let toolName = json["tool_name"] as? String
@@ -286,6 +278,21 @@ class HookServer {
                 }
             }
 
+            // CodeBuddy questions never reach PermissionRequest, so the card has
+            // to come from an event. `PreToolUse` is the better source: the same
+            // payload carries `tool_use_id` and the full `questions` array, so
+            // the card needs neither the transcript nor a session-wide guess to
+            // be retired (see HANDOFF §8 item 1). The notification below stays
+            // as the fallback for payloads that do not name a tool call.
+            if isCodeBuddyEvent, eventName == "PreToolUse", toolName == "AskUserQuestion" {
+                attachQuestionCard(
+                    fields: toolInput.flatMap { HookServer.questionFields(from: $0) },
+                    sessionId: sessionId,
+                    toolUseId: HookServer.toolUseId(in: json),
+                    fallbackQuestion: "This agent is waiting for you to answer a question"
+                )
+            }
+
             // CodeBuddy questions never reach PermissionRequest, so the only
             // evidence they exist is the "permission prompt" notification the
             // CLI emits when it blocks on one. The transcript path it carries
@@ -295,7 +302,11 @@ class HookServer {
                 handleQuestionNotification(json, sessionId: sessionId)
             } else if eventName == "PostToolUse", toolName == "AskUserQuestion" {
                 // The user answered it in the terminal; the tool call is over.
-                retireNoticeCards(sessionId: sessionId, reason: "tool-completed")
+                retireNoticeCards(
+                    sessionId: sessionId,
+                    toolUseId: HookServer.toolUseId(in: json),
+                    reason: "tool-completed"
+                )
             }
 
             // Respond right away so the shell script / Claude Code unblock.
@@ -333,6 +344,12 @@ class HookServer {
                 message: message,
                 origin: pending.origin
             )
+            HookServer.traceAnswer(
+                requestId: requestId,
+                sessionId: pending.sessionId,
+                decision: decision.traceName,
+                age: Date().timeIntervalSince(pending.createdAt)
+            )
             pending.reply(Data(body.utf8))
         }
     }
@@ -367,6 +384,41 @@ class HookServer {
         return eventId == pendingId
     }
 
+    /// The fields a question card needs. Both sources of a question carry them
+    /// in the same `tool_input` shape: Claude's `PermissionRequest`, and
+    /// CodeBuddy's `PreToolUse` (measured 2026-10-21 — full `questions` array
+    /// plus `tool_use_id`).
+    struct QuestionFields {
+        let header: String
+        let question: String
+        let options: [(label: String, description: String)]
+        let multiSelect: Bool
+
+        /// Header first: it is what the CLI's own UI shows as the tab label and
+        /// what the user scans before the question text.
+        var title: String {
+            header.isEmpty ? question : "[\(header)] \(question)"
+        }
+    }
+
+    static func questionFields(from toolInput: [String: Any]) -> QuestionFields? {
+        guard let questions = toolInput["questions"] as? [[String: Any]],
+              let first = questions.first,
+              let text = first["question"] as? String,
+              !text.isEmpty else { return nil }
+        let options = (first["options"] as? [[String: Any]] ?? []).compactMap {
+            option -> (label: String, description: String)? in
+            guard let label = option["label"] as? String else { return nil }
+            return (label: label, description: option["description"] as? String ?? "")
+        }
+        return QuestionFields(
+            header: first["header"] as? String ?? "",
+            question: text,
+            options: options,
+            multiSelect: first["multiSelect"] as? Bool ?? false
+        )
+    }
+
     /// End a pending request without producing a decision for the agent.
     /// Every non-answer ending goes through here so the three things that
     /// must happen together never drift apart: the table entry dies, the
@@ -392,27 +444,46 @@ class HookServer {
     /// read-only card. Idle notifications ("waiting for your input") are a
     /// different thing and must not produce a card — they fire at the end of
     /// every turn.
+    ///
+    /// Kept as the fallback: `PreToolUse` is the primary source now, but an
+    /// install whose `PreToolUse` entry is missing or a payload that carries no
+    /// question fields still gets a card here.
     private func handleQuestionNotification(_ json: [String: Any], sessionId: String) {
         guard (json["notification_type"] as? String) == "permission_prompt" else { return }
         let message = json["message"] as? String ?? ""
         guard message.contains("AskUserQuestion") else { return }
+
+        attachQuestionCard(
+            fields: HookServer.pendingQuestion(fromTranscriptPath: json["transcript_path"] as? String),
+            sessionId: sessionId,
+            toolUseId: HookServer.toolUseId(in: json),
+            fallbackQuestion: "This agent is waiting for you to answer a question"
+        )
+    }
+
+    /// Show a read-only question card. Both sources go through here so every
+    /// card carries the tool call it belongs to and is retired the same way.
+    private func attachQuestionCard(
+        fields: HookServer.QuestionFields?,
+        sessionId: String,
+        toolUseId: String?,
+        fallbackQuestion: String
+    ) {
         // One card per session: a second prompt while one is on screen is noise
         // and would leave a card behind that nothing can retire.
         guard !noticeCards.values.contains(where: { $0.sessionId == sessionId }) else { return }
 
-        let parsed = HookServer.pendingQuestion(fromTranscriptPath: json["transcript_path"] as? String)
         let request = AskRequest(
             id: UUID().uuidString,
             sessionId: sessionId,
-            question: parsed.map { $0.header.isEmpty ? $0.question : "[\($0.header)] \($0.question)" }
-                ?? "This agent is waiting for you to answer a question",
-            header: parsed?.header ?? "",
-            options: parsed?.options ?? [],
-            multiSelect: parsed?.multiSelect ?? false,
+            question: fields?.title ?? fallbackQuestion,
+            header: fields?.header ?? "",
+            options: fields?.options ?? [],
+            multiSelect: fields?.multiSelect ?? false,
             readOnly: true
         )
         noticeCards[request.id] = NoticeCard(
-            id: request.id, sessionId: sessionId, createdAt: Date()
+            id: request.id, sessionId: sessionId, createdAt: Date(), toolUseId: toolUseId
         )
         HookServer.traceEventIngress(
             eventName: "NoticeCard", sessionId: sessionId, agentId: nil,
@@ -423,8 +494,20 @@ class HookServer {
         }
     }
 
-    private func retireNoticeCards(sessionId: String, reason: String) {
-        let ids = noticeCards.filter { $0.value.sessionId == sessionId }.map(\.key)
+    /// Retire a finished question's card. With a tool call id in hand only the
+    /// card waiting on that exact call is proof — a parallel question in the
+    /// same session must stay. A card whose source reported no id (the
+    /// notification fallback) can only be matched by session.
+    private func retireNoticeCards(sessionId: String, toolUseId: String?, reason: String) {
+        let ids = noticeCards.filter { _, card in
+            guard card.sessionId == sessionId else { return false }
+            guard let toolUseId else { return true }
+            guard let cardToolUseId = card.toolUseId else { return true }
+            return HookServer.eventCompletesPendingRequest(
+                eventToolUseId: toolUseId,
+                pendingToolUseId: cardToolUseId
+            )
+        }.map(\.key)
         for id in ids {
             guard let card = noticeCards.removeValue(forKey: id) else { continue }
             HookServer.traceRetire(
@@ -440,10 +523,7 @@ class HookServer {
     /// The question behind a CodeBuddy transcript: its `function_call` lines
     /// carry the tool arguments as a JSON string. Reads only the tail, and only
     /// as far back as needed for the most recent question.
-    static func pendingQuestion(fromTranscriptPath path: String?) -> (
-        header: String, question: String,
-        options: [(label: String, description: String)], multiSelect: Bool
-    )? {
+    static func pendingQuestion(fromTranscriptPath path: String?) -> QuestionFields? {
         guard let path, let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         let end = (try? handle.seekToEnd()) ?? 0
@@ -467,17 +547,7 @@ class HookServer {
             }
             guard let first = (input?["questions"] as? [[String: Any]])?.first else { continue }
 
-            let options = (first["options"] as? [[String: Any]] ?? []).compactMap {
-                option -> (label: String, description: String)? in
-                guard let label = option["label"] as? String else { return nil }
-                return (label: label, description: option["description"] as? String ?? "")
-            }
-            return (
-                header: first["header"] as? String ?? "",
-                question: first["question"] as? String ?? "",
-                options: options,
-                multiSelect: first["multiSelect"] as? Bool ?? false
-            )
+            return questionFields(from: ["questions": [first]])
         }
         return nil
     }
@@ -486,6 +556,9 @@ class HookServer {
         let id: String
         let sessionId: String
         let createdAt: Date
+        /// The tool call this card belongs to, when its source named one.
+        /// `PreToolUse` does; CodeBuddy's `Notification` does not.
+        let toolUseId: String?
     }
 
     /// Dismiss a permission request here without deciding: reply "no decision"
@@ -570,6 +643,12 @@ class HookServer {
                 originalToolInput: pending.originalToolInput,
                 answer: answer
             )
+            HookServer.traceAnswer(
+                requestId: requestId,
+                sessionId: pending.sessionId,
+                decision: "answer",
+                age: Date().timeIntervalSince(pending.createdAt)
+            )
             pending.reply(Data(body.utf8))
         }
     }
@@ -581,6 +660,12 @@ class HookServer {
     func cancelAsk(requestId: String) {
         queue.async {
             guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
+            HookServer.traceAnswer(
+                requestId: requestId,
+                sessionId: pending.sessionId,
+                decision: "cancel",
+                age: Date().timeIntervalSince(pending.createdAt)
+            )
             pending.reply(Data(HookServer.buildAskCancelHookOutput().utf8))
         }
     }
@@ -860,6 +945,22 @@ class HookServer {
     /// Record why a pending request ended without an answer. Without this a
     /// card that vanishes on its own leaves no trace at all, which is how the
     /// old "any progress event means answered" dismissal stayed invisible.
+    /// Record that the user answered a card here. Only retirements used to be
+    /// logged, so "the card disappeared" had two readings — answered, or
+    /// retired — and the log could only prove the second one.
+    static func traceAnswer(
+        requestId: String,
+        sessionId: String,
+        decision: String,
+        age: TimeInterval
+    ) {
+        appendIngress(
+            "\(AgentManager.iso8601TraceFormatter.string(from: Date())) Answer"
+            + " id=\(requestId.prefix(8)) sid=\(sessionId.prefix(8))"
+            + " decision=\(decision) age=\(Int(age))s"
+        )
+    }
+
     static func traceRetire(
         requestId: String,
         sessionId: String,
@@ -1059,4 +1160,14 @@ enum PermissionDecisionKind {
     case allow        // once
     case allowAlways  // allow + persist via updatedPermissions
     case deny
+
+    /// One word for the ingress log. Never sent to the CLI — the wire format
+    /// is built by `buildPermissionHookOutput`.
+    var traceName: String {
+        switch self {
+        case .allow: return "allow"
+        case .allowAlways: return "allow-always"
+        case .deny: return "deny"
+        }
+    }
 }

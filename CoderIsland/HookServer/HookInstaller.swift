@@ -16,6 +16,11 @@ class HookInstaller {
     private let permissionCBScript = "coder-island-cb-permission"
     private let askScript = "coder-island-ask"
     private let eventScript = "coder-island-event"
+    /// Same relay as `eventScript`, but the action it sends (`event-cb`) names
+    /// the platform. CodeBuddy's `PreToolUse` is the only place a question can
+    /// be seen before it is answered, and Claude relays `PreToolUse` too — the
+    /// action line is what keeps the two apart without inspecting payloads.
+    private let codebuddyEventScript = "coder-island-cb-event"
     private let statusLineScript = "coder-island-statusline"
 
     /// Cache directory for statusLine data (rate limits etc.)
@@ -68,13 +73,13 @@ class HookInstaller {
             .appendingPathComponent(".codebuddy/settings.json")
     }
 
-    /// CodeBuddy lifecycle events we subscribe to. Deliberately excludes
-    /// `PreToolUse` wholesale: that hook runs synchronously before *every* tool
+    /// CodeBuddy lifecycle events we subscribe to. `PreToolUse` is deliberately
+    /// absent from this list: that hook runs synchronously before *every* tool
     /// call, so mounting it broadly is the one way this app could slow the tool
-    /// path down. A narrow `AskUserQuestion` matcher is the exception and does
-    /// fire with the full `tool_input` plus `tool_use_id` (measured 2026-10-21);
-    /// this version still builds question cards from `Notification` because the
-    /// narrow entry is not installed by it yet — see HANDOFF §8 item 7.
+    /// path down. A narrow `AskUserQuestion` matcher is the exception — it is
+    /// installed through `codebuddyPreToolUseMatcher` below, with its own
+    /// launcher, and it does fire with the full `tool_input` plus
+    /// `tool_use_id` (measured 2026-10-21).
     static let codebuddyEventHookNames: [String] = [
         "UserPromptSubmit",
         "Stop",
@@ -83,6 +88,10 @@ class HookInstaller {
         // bark script on this machine used to get the popup timing right.
         "Notification",
     ]
+
+    /// The only tool whose `PreToolUse` we subscribe to on CodeBuddy, and the
+    /// reason the exception above exists.
+    static let codebuddyPreToolUseMatcher = "AskUserQuestion"
 
     private init() {}
 
@@ -172,6 +181,14 @@ class HookInstaller {
         exit 0
         """
 
+        let codebuddyEventContent = """
+        #!/bin/bash
+        # Coder Island - CodeBuddy Lifecycle Event Relay (launcher)
+        \(Self.appGuard)
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" event-cb "$PPID"
+        exit 0
+        """
+
         // StatusLine script: Claude Code calls this on every assistant
         // message with JSON on stdin containing rate_limits. We extract
         // and cache it so the app can read usage without spawning a
@@ -200,18 +217,21 @@ class HookInstaller {
         let permissionCBPath = hookDir.appendingPathComponent(permissionCBScript)
         let askPath = hookDir.appendingPathComponent(askScript)
         let eventPath = hookDir.appendingPathComponent(eventScript)
+        let codebuddyEventPath = hookDir.appendingPathComponent(codebuddyEventScript)
         let statusLinePath = hookDir.appendingPathComponent(statusLineScript)
 
         try? permissionContent.write(to: permissionPath, atomically: true, encoding: .utf8)
         try? permissionCBContent.write(to: permissionCBPath, atomically: true, encoding: .utf8)
         try? askContent.write(to: askPath, atomically: true, encoding: .utf8)
         try? eventContent.write(to: eventPath, atomically: true, encoding: .utf8)
+        try? codebuddyEventContent.write(to: codebuddyEventPath, atomically: true, encoding: .utf8)
         try? statusLineContent.write(to: statusLinePath, atomically: true, encoding: .utf8)
 
         chmod(permissionPath.path, 0o755)
         chmod(permissionCBPath.path, 0o755)
         chmod(askPath.path, 0o755)
         chmod(eventPath.path, 0o755)
+        chmod(codebuddyEventPath.path, 0o755)
         chmod(statusLinePath.path, 0o755)
 
         debugLog("[HookInstaller] Scripts installed at \(hookDir.path)")
@@ -516,7 +536,8 @@ class HookInstaller {
         root["hooks"] = HookInstaller.mergingCodeBuddyHooks(
             into: root["hooks"] as? [String: Any] ?? [:],
             permissionCommand: hookDir.appendingPathComponent(permissionCBScript).path,
-            eventCommand: hookDir.appendingPathComponent(eventScript).path
+            eventCommand: hookDir.appendingPathComponent(eventScript).path,
+            preToolUseCommand: hookDir.appendingPathComponent(codebuddyEventScript).path
         )
 
         guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
@@ -538,7 +559,7 @@ class HookInstaller {
               var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               var hooks = root["hooks"] as? [String: Any] else { return }
 
-        for key in HookInstaller.codebuddyEventHookNames + ["PermissionRequest"] {
+        for key in HookInstaller.codebuddyEventHookNames + ["PermissionRequest", "PreToolUse"] {
             guard var entries = hooks[key] as? [[String: Any]] else { continue }
             entries.removeAll { HookInstaller.isCoderIslandEntry($0) }
             if entries.isEmpty { hooks.removeValue(forKey: key) } else { hooks[key] = entries }
@@ -567,7 +588,8 @@ class HookInstaller {
     static func mergingCodeBuddyHooks(
         into existing: [String: Any],
         permissionCommand: String,
-        eventCommand: String
+        eventCommand: String,
+        preToolUseCommand: String
     ) -> [String: Any] {
         var hooks = existing
 
@@ -594,6 +616,20 @@ class HookInstaller {
             entries.append(["hooks": [eventHook]])
             hooks[key] = entries
         }
+
+        // Narrow PreToolUse: replaces our own earlier entry (which pointed at the
+        // platform-neutral launcher) and leaves the user's catch-all alone.
+        var preToolUseEntries = hooks["PreToolUse"] as? [[String: Any]] ?? []
+        preToolUseEntries.removeAll { isCoderIslandEntry($0) }
+        preToolUseEntries.append([
+            "matcher": codebuddyPreToolUseMatcher,
+            "hooks": [[
+                "type": "command",
+                "command": preToolUseCommand,
+                "timeout": 5,
+            ]],
+        ])
+        hooks["PreToolUse"] = preToolUseEntries
 
         return hooks
     }
