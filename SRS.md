@@ -583,7 +583,7 @@
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 4.1 | 多个请求时卡片展开后顶部显示标签页，点击切换 | NotchView.swift + PermissionView.swift | 3 个 agent 同时等待时能切换处理 |
+| 4.1 | ✅ **已完成**：多个请求时卡片展开后顶部显示标签页，点击切换；答完自动顶上并回退到左邻 | NotchView.swift + NotchWindow.swift | ✅ 已真机验收（含 6 条溢出的切边）；决策见 `docs/adr/0003-queue-tabs-with-left-fallback.md` |
 
 ### 阶段 5：Trae CN 适配（P1）
 

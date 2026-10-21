@@ -1,16 +1,16 @@
-# 交接说明（截至 2026-10-20 会话结束）
+# 交接说明（截至 2026-10-21 会话结束）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
 不用再读一遍，需要时直接引用条目（如「AGENTS.md §7.1 第 1 条」）。
-需求与任务清单见 `SRS.md` §13，术语见 `CONTEXT.md`。
+需求与任务清单见 `SRS.md` §13，术语见 `CONTEXT.md`，决策见 `docs/adr/`。
 本文件只记录**当前精确位置**和**下一步的落点**，会被整篇重写。
 
 ## 1. 现在在哪
 
-- 开发分支 `feat/multi-agent-notch`；`stable` 已合并到 `v0.2-codebuddy`（tag 指向阶段 2 验收点）
-- **阶段 0 / 1 / 2 全部完成并经用户真机验收**
-- 下一步：**阶段 3（按平台的功能开关）或阶段 4（多请求排队标签页）二选一**，见 §6
-- 工作区干净，无未提交改动；**从未 push**，远端仍是 `main`
+- 开发分支 `feat/multi-agent-notch`；`stable` 停在 `v0.2-codebuddy`（阶段 2 验收点），**尚未合并阶段 4**
+- **阶段 0 / 1 / 2 / 4 完成并经用户真机验收**；阶段 3 仍未开始
+- 阶段 4 收尾提交：`dcc7996 feat(notch): 多请求排队标签栏与左邻回退`
+- 工作区干净（除 `.claude/settings.local.json` 是工具自动写的，不属于本项目改动）；**从未 push**
 
 ## 2. 构建与验收回路
 
@@ -18,10 +18,11 @@
 # 构建（必须带证书参数，否则验签身份会退化）
 xcodebuild -scheme CoderIsland -configuration Debug -derivedDataPath /tmp/ci-build-signed \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="CoderIsland Dev" DEVELOPMENT_TEAM="" build > /tmp/ci-build.log 2>&1
-echo $?; tail -2 /tmp/ci-build.log    # 要看到 ** BUILD SUCCEEDED **
+grep -E "\*\* BUILD (SUCCEEDED|FAILED) \*\*" /tmp/ci-build.log
 
 # 安装（app 在跑时先杀，避免半替换）
 pkill -x "Coder Island"; sleep 1
+rm -rf "/Applications/Coder Island.app"
 cp -R "/tmp/ci-build-signed/Build/Products/Debug/Coder Island.app" "/Applications/Coder Island.app"
 rm -f ~/.coder-island/hook.sock
 open -a "/Applications/Coder Island.app"
@@ -32,11 +33,10 @@ rg "passed, " ~/Library/Logs/CoderIsland/parser-tests.log | tail -1
 ```
 
 ⚠️ **app 正在运行时不要直接跑 `--run-parser-tests`** —— 第二个实例会顶掉 hook socket，
-之后所有 hook 静默失败（`Connection refused`）。所以上面把测试放在 app 已 `pkill` 的窗口里跑，
-跑完再 `rm -f` socket 并重启。详见 `AGENTS.md` §7.1 第 1 条。
+之后所有 hook 静默失败（`Connection refused`）。详见 `AGENTS.md` §7.1 第 1 条。
 
-写测试用**现有自定义框架** `ParserTests.swift` 里的 `LogicTestCase`，不要引入 XCTest；
-也不要新建 .swift 文件（工程文件手维护，加文件要动 `project.pbxproj`）。
+不新建 .swift 文件（工程文件手维护，加文件要动 `project.pbxproj`）；测试用 `ParserTests.swift`
+里的 `LogicTestCase`，不引入 XCTest。
 
 ## 3. 调试日志
 
@@ -50,45 +50,93 @@ rg "passed, " ~/Library/Logs/CoderIsland/parser-tests.log | tail -1
 
 排查顺序永远是**先看 ingress 日志尾部**再下结论，因为 hook 脚本失败时是静默 `exit 0`。
 
-## 4. 阶段 2 的产物（别重做）
+## 4. 怎么不靠真实 agent 造出待决请求
 
-- **平台**：`AgentType.codebuddy` + `CodeBuddyPixelChar`（`AgentRowView.swift`，7×7，idle `#9B8CFF`）
-- **会话发现**：`AgentManager.scanCodeBuddySessions()` 读 `~/.codebuddy/sessions/<pid>.json`，
-  只收 `kind=interactive`、跳过死 pid；**不解析它的 jsonl**（schema 与 Claude 不同）
-- **扫描不得覆盖 hook 状态**：CodeBuddy 的扫描结果只代表「进程活着」，`effectiveStatus` 里对它有短路
-- **hook 安装**：`HookInstaller` 合并写 `~/.codebuddy/settings.json`，事件为
-  `PermissionRequest`（→ `coder-island-cb-permission`）+ `PostToolUse`/`Stop`/`UserPromptSubmit`
-  （→ `coder-island-event`）；**故意不挂 `PreToolUse`**
-- **卡片**：`Yes` / `No` / 右上角 ×（× 回 `{}`，把决定权交还 CLI 原生弹窗）
-- **跳转**：零代码，现有 tty 链路已覆盖
+验收标签栏要 2 条以上并发请求，没必要真开几个 agent。直接往 socket 写（**每条请求一个独立进程**，
+同一进程连续建两条连接会被服务端 `EPIPE` 掉）：
 
-平台能力结论（**带版本号，升级后要重测**）全在 `docs/codebuddy-hooks.md`：
-§0 内置文档是旧的、§9 `updatedPermissions` 被忽略、§10 跳转与 iTerm session id 格式。
+```python
+# /tmp/send.py  action payload_json
+import json, socket, sys
+a, p = sys.argv[1], json.loads(sys.argv[2])
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(1.5)
+s.connect("/Users/hezi/.coder-island/hook.sock")
+s.sendall(a.encode() + b"\n" + json.dumps(p).encode()); s.shutdown(socket.SHUT_WR)
+try: s.recv(8192)
+except Exception: pass
+s.close()
+```
 
-## 5. 已知缺口（别当 bug 重报）
+```bash
+python3 /tmp/send.py permission    '{"session_id":"fake-1","tool_name":"Bash","tool_input":{"command":"pnpm -r build"},"cwd":"/tmp/coucou"}'
+python3 /tmp/send.py permission-cb '{"session_id":"fake-2","tool_name":"Write","tool_input":{"file_path":"/tmp/x/README.md"},"cwd":"/tmp/coder-island"}'
+```
 
-- **SRS 7.3**：卡片不支持 Claude 的「Yes, and switch to auto mode」，需先确认 hook 能否回传权限模式
-- **SRS 7.4**：同目录多 agent 且其中一个 `/clear` 后，hook 的新 session_id 找不到会话对象，
-  卡片可能变成孤儿卡。根治办法是让 hook 上报 `$PPID`（已实测 hook 的父进程就是 agent 进程）
-- CodeBuddy **不支持**规则持久化，卡片对它隐藏「允许且不再问」—— 这是平台限制，不是 bug
-- 真 Esc 键做不了：面板不是 key window，接 Esc 只能挂全局监听
-- 设置页的「Status indicators」是 Claude/Codex 两列并排，加第三个会破版，故未加 CodeBuddy 预览
+- `session_id` 匹配不到真实会话 → 渲染成**孤儿卡**（没有会话行、没有跳回按钮），这是预期
+- 不带 `permission_suggestions` → 卡片只有 Yes / No，没有「不再问」，也是预期
+- 请求不会自己消失：TTL（默认 120s）到期才清扫，或点掉/取消
 
-## 6. 下一步：阶段 3 还是阶段 4
+**要看到 UI 就用截屏，不要靠猜**：
 
-**阶段 3（SRS 3.1）按平台的功能开关**：设置里每个 Agent 独立选「弹卡 / 原地审批 / 跳转」。
+```bash
+screencapture -x -R 400,0,670,560 /tmp/shot.png     # 刘海区域，1470×956 屏
+swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'   # 悬停展开
+```
 
-**阶段 4（SRS 4.1）多请求排队标签页**：多个 agent 同时等待时，卡片顶部显示可切换的标签页。
+指针移动**不需要**权限；**合成点击需要**，见 §7 第 3 条。
 
-建议顺序：**先问用户当前痛点**。
-- 如果近期会接 Trae（阶段 5），阶段 3 的开关很快就有用武之地 —— 先做 3
-- 如果痛点是「同时有三四个 agent 等我、卡片叠在一起分不清」—— 先做 4
+## 5. 阶段 2 / 4 的产物（别重做）
 
-阶段 3 的落点提示：现在能力是写死的（Claude 全开、CodeBuddy 隐藏 allowAlways），
-把它变成 `AgentType → CapabilitySet` 的查询即可；`PermissionView` 和 `NotchView` 是消费点。
+阶段 2（CodeBuddy）：`AgentType.codebuddy` + `CodeBuddyPixelChar`；`scanCodeBuddySessions()`；
+`HookInstaller` 合并写 `~/.codebuddy/settings.json`（`PermissionRequest` + 3 个事件 hook，故意不挂 `PreToolUse`）；
+卡片对 CodeBuddy 隐藏「允许且不再问」；跳转走现有 tty 链路，零代码。
 
-## 7. 环境状态（用户机器）
+阶段 4（排队标签栏）：
+- `NotchView.swift`：`PendingTabItem` / `pendingTabItems(...)` / `PendingTabStrip` / `PendingTabCard`；
+  `expandedContentBody` 在 `pendingTabs.count >= 2` 时切标签态；`IslandView.extraTopClearance = 8`
+- `NotchWindow.swift`：`selectedPendingRequestId`（带 `didSet` 重新测高）、`pendingSelectionFallback()`、
+  `reconcileSelection(preferredFallback:)`、`expirePendingRequest(id:)`；`ExpandedSizingView` 多一个 `selectedPendingTabId`
+- `HookServer.swift` / `AppDelegate.swift`：`onRequestExpired` 回传 `requestId`
+- 决策与代价见 `docs/adr/0003-queue-tabs-with-left-fallback.md`
+
+## 6. 已知缺口（别当 bug 重报）
+
+- **SRS 7.3**：卡片不支持 Claude 的「Yes, and switch to auto mode」
+- **SRS 7.4**：同目录多 agent 且其中一个 `/clear` 后，hook 的新 session_id 找不到会话对象 → 孤儿卡
+- CodeBuddy 不支持规则持久化，卡片对它隐藏「允许且不再问」——平台限制
+- 真 Esc 键做不了：面板不是 key window
+- **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 仍取数组 `.first`，第二条要等前一条处理完
+- **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势本身没测成（详见 §7 第 3 条）
+
+## 7. 已踩过的坑（durable）
+
+1. **`swift` 临时二进制跑合成点击无效**：`AXIsProcessTrusted()` 在那个子进程里恒为 `false`，
+   TCC 把权限归给临时编译产物（路径每次都变），而不是宿主 iTerm。改 `osascript` 也不行——
+   它带苹果签名，被当成独立客户端，报 `-25211 osascript is not allowed assistive access`。
+   **结论：合成点击这条路不通，交互验收交给用户手点**；移动指针（`CGWarpMouseCursorPosition`）不受影响。
+2. **ardot MCP 不支持原型连线**：给节点写 `reactions` 返回 `updated: {}`，静默丢弃。交互只能用并列状态帧表达。
+3. **`Text` 上的 `.frame(maxWidth:)` 在横向 `ScrollView` 里会取满上限**：标签因此全部等宽并提前溢出。
+   改成按内容 hug + 字符串层面截断（16 字符）。
+4. **低透明度白叠黑会被 macOS 15 合成器吃掉**：9–12% 在小面积上直接光栅化成全透明。
+   小面积填充一律写显式 RGB（见 `TagBadge.swift` 的注释）。
+5. **合成请求必须一条一个进程**：同一进程连续两条连接，第二条 `sendall` 抛 `BrokenPipeError`。
+
+## 8. 下一步
+
+**阶段 3（按平台能力开关）或阶段 5（Trae CN 适配）二选一**，仍然先问用户痛点。
+
+阶段 3 的落点（已勘察，未动手）：
+- 全仓**不存在** `AgentType → 能力集合` 映射；能力判定散在 8 处表现层分支
+- 唯一的「能力布尔」是 `PermissionRequest.canPersistRule`，按 `PermissionOrigin` 判定而不是 `AgentType`——先收口这两个枚举
+- 设置页的 `monitorClaudeCode` / `monitorCodex` 是**死开关**：除 UI 绑定外全仓零读取点，别指望接现成开关
+- 「关掉弹卡」有三个可拦层：不装 hook（最彻底）/ `HookServer.handleRequest` 回空对象（语义等于「无决定」）/
+  回调层（**不可行**，agent 会阻塞到 TTL）
+
+阶段 5 仍需先做：确认 Trae 的通知来源（`SRS.md` 阶段 5.1）。
+
+## 9. 环境状态（用户机器）
 
 - `~/.codebuddy/settings.json`：我们的 4 条 hook + 用户自己的 bark 3 条，并存无重复
 - 原始备份：`/tmp/codebuddy-backups/20261020-224926/settings.json`（`/tmp` 重启即失效）
-- 已安装的 app 是阶段 2 的最终构建，正在运行
+- 已安装的 app 是阶段 4 的最终构建（含左邻回退修复），正在运行
+- 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
