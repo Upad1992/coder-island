@@ -321,7 +321,18 @@ class AgentSession: ObservableObject, Identifiable {
 
     // MARK: - Ghostty Tab Switching (uses TTY title injection, same as Warp)
 
+    /// Accessibility is only needed for Warp / Ghostty tab matching — iTerm2 and Terminal
+    /// go through AppleScript. Asking for it at launch meant every rebuilt build re-prompted
+    /// for a permission the user may never need, so ask lazily, on the first jump that uses AX.
+    private func requestAccessibilityForTabMatchingIfNeeded() {
+        guard !AXIsProcessTrusted() else { return }
+        writeLog("[Accessibility] requesting on first Warp/Ghostty jump")
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
     private func jumpToGhosttyTab(ghosttyPID: pid_t, activateOptions: NSApplication.ActivationOptions?) {
+        requestAccessibilityForTabMatchingIfNeeded()
         let markerTitle = desiredGhosttyTabTitle()
         let logFile = "/tmp/jump-ghostty.txt"
         var log = "[jumpToGhosttyTab] Called for \(taskName), marker='\(markerTitle)', cached=\(cachedTabNumber ?? -1), pid=\(ghosttyPID)\n"
@@ -454,6 +465,7 @@ class AgentSession: ObservableObject, Identifiable {
     }
 
     private func jumpToWarpTab(warpPID: pid_t, activateOptions: NSApplication.ActivationOptions?) {
+        requestAccessibilityForTabMatchingIfNeeded()
         let logFile = "/tmp/jump-warp.txt"
         var log = "[jumpToWarpTab] Called for \(taskName), cached=\(cachedTabNumber ?? -1), pid=\(warpPID)\n"
 

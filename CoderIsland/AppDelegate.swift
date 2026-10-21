@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import ApplicationServices
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var islandWindow: NotchWindow?
@@ -52,7 +51,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(LoginItemHelper.currentlyEnabled(),
                                   forKey: "launchAtLogin")
 
-        requestAccessibilityPermissionIfNeeded()
         registerIslandActions()
         agentManager.startMonitoring()
         showIsland()
@@ -60,18 +58,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         UsageManager.shared.start()
 
         SoundManager.shared.playAppStarted()
-    }
-
-    private func requestAccessibilityPermissionIfNeeded() {
-        let bundlePath = Bundle.main.bundleURL.path
-        let isTrusted = AXIsProcessTrusted()
-        debugLog("[Accessibility] bundlePath='\(bundlePath)' trusted=\(isTrusted)")
-
-        guard !isTrusted else { return }
-
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let prompted = AXIsProcessTrustedWithOptions(options)
-        debugLog("[Accessibility] prompted trusted=\(prompted)")
     }
 
     private func showIsland() {
