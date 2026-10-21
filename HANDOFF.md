@@ -14,7 +14,8 @@
   1. 撤卡模型（`0320e4e`）：卡片只在「用户答复 / TTL / 该卡对应的工具调用完成 / 对端进程消失」时结束
   2. 会话 id（`b35600e`）：删掉「取目录里最新转录」的猜测，只认 hook 上报的 `(conversationId, $PPID)`
   3. CodeBuddy 提问卡（`4223d96`）：从 `Notification` 发现提问，卡片**只读**（能看能跳回，不能作答）
-- 回归 **54/54**；app 已装并被使用验证；工作区干净（除 `.claude/settings.local.json`，工具自动写的）
+- 回归 **56/56**（原 54 + `questionFields` 两条）；app 已装并被使用验证；工作区干净（除 `.claude/settings.local.json`，工具自动写的）
+- **2026-10-22 本轮**：队列 #8（答复日志）与 #1（提问卡改用 `PreToolUse`）已落地，细节见 §5
 - **从未 push**，也从未 tag / merge
 
 ## 2. 构建与验收回路
@@ -32,7 +33,7 @@ rm -f ~/.coder-island/hook.sock
 
 # 回归测试要在 open 之前跑（此时 app 没在跑，不会顶掉 socket）
 timeout 15 "/Applications/Coder Island.app/Contents/MacOS/Coder Island" --run-parser-tests >/dev/null 2>&1
-rg "passed, " ~/Library/Logs/CoderIsland/parser-tests.log | tail -1     # 期望 54/54
+rg "passed, " ~/Library/Logs/CoderIsland/parser-tests.log | tail -1     # 期望 56/56
 
 open -a "/Applications/Coder Island.app"
 ```
@@ -48,7 +49,7 @@ open -a "/Applications/Coder Island.app"
 
 | 日志 | 内容 |
 |---|---|
-| `~/Library/Logs/CoderIsland/hook-ingress.log` | 每条 hook 事件一行；撤卡写 `Retire id=… reason=ttl\|peer-gone\|tool-completed\|dismissed age=…` |
+| `~/Library/Logs/CoderIsland/hook-ingress.log` | 每条 hook 事件一行；撤卡写 `Retire id=… reason=ttl\|peer-gone\|tool-completed\|dismissed age=…`，卡片被点击作答写 `Answer id=… sid=… decision=allow\|allow-always\|deny\|answer\|cancel age=…` |
 | `~/Library/Logs/CoderIsland/hook-payloads.log` | 完整 payload。目前 dump：`/permission`、`/Notification`、`/PreToolUse` |
 | `~/Library/Logs/CoderIsland/status-trace.log` | 会话出现 / 状态迁移 / 解析器判定 |
 | `~/Library/Logs/CoderIsland/parser-tests.log` | 测试结果 |
@@ -137,6 +138,20 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 - `AskRequest.readOnly` + `AskCardSwiftUI.terminalHint`：只读卡不显示 ×，提示「在终端回答」
 - 阻塞型 hook 的 `timeout` 300 → 600（必须长于 TTL 上限）
 
+**2026-10-22 本轮（答复日志 + 提问卡来源）**：
+
+- **队列 #8**：新增 `HookServer.traceAnswer`，`respondToPermission` / `respondToAsk` / `cancelAsk`
+  三处作答都写一行 `Answer …`。此前只有作废写日志，「卡为什么消失」有一半是空白
+- **队列 #1**：CodeBuddy 提问卡改由 `PreToolUse` 生成
+  - 新增 `coder-island-cb-event` 启动器，发 `event-cb` 动作；**平台身份来自 action 行，不猜 payload**
+    （Claude 也挂 `PreToolUse`，靠字段推断会把它的提问变成重复的只读卡）
+  - `HookInstaller` 为 CodeBuddy 只写一条 matcher=`AskUserQuestion` 的 `PreToolUse`，替换掉早前指向
+    `coder-island-event` 的遗留条目；用户自己的 bark 条目原样保留
+  - `HookServer.QuestionFields` + `questionFields(from:)` 统一解析（`ask` 分支、`PreToolUse`、
+    转录兜底三处共用）；`NoticeCard.toolUseId` 让撤卡按 `tool_use_id` 精确匹配，
+    无 id 的兜底卡才退回按会话撤
+  - `Notification` 路径保留为兜底（payload 不带 `questions` 或条目缺失时仍能出卡）
+
 ## 6. 已知缺口（别当 bug 重报）
 
 - **SRS 7.3**：卡片不支持 Claude 的「Yes, and switch to auto mode」
@@ -186,22 +201,25 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 
 | # | 任务 | 状态 | 关键点 |
 |---|---|---|---|
-| 1 | **CodeBuddy 提问卡改用 `PreToolUse` 作来源** | ⬜ 首选 | 它带 `tool_input.questions` 与 `tool_use_id`，可省掉读转录、按 id 精确撤卡。注意 `~/.codebuddy/settings.json` 里**已有一条**我们早前写入的 `PreToolUse` matcher `AskUserQuestion`（当时的安装版本加的），复用它，别删 |
-| 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ⬜ | 现状两者外观一样，用户以为点击在提交；候选：选项不编号 / 整卡一个动作 / 标注「跳回终端」 |
+| 1 | **CodeBuddy 提问卡改用 `PreToolUse` 作来源** | ✅ 2026-10-22 | 已改为 `event-cb` + `QuestionFields`；合成事件验证过建卡与按 `tool_use_id` 精确撤卡，**真实链路待下一次 CodeBuddy 提问时确认** |
+| 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ⬜ 下一个 | 现状两者外观一样，用户以为点击在提交；候选：选项不编号 / 整卡一个动作 / 标注「跳回终端」 |
 | 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ⬜ | tooltip 在 Claude 上是错的（终端那份本来就在） |
 | 4 | SRS 6.3：作废时的轻量反馈 | ⬜ | 先变灰/显「已关闭」再移除，不加音效 |
 | 5 | 真实双调用并发验收 | ⬜ 需切权限模式 | 本机 `permissions.defaultMode=auto`，长命令被放行，造不出「一个被门挡、另一个在跑」 |
 | 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
 | 7 | 阶段 7：CodeArts CLI 调研 | ⬜ 纯只读 | 机器上是 `CodeArts Agent.app`（GUI），`codearts` 是带 AK/SK 的 shell function |
-| 8 | 可选：给「答复」也写一行日志 | ⬜ | 现在只有作废写 `Retire`，导致「卡为什么消失」有一半空白（`Answer id=… decision=…`） |
+| 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | `Answer id=… decision=…`；待用户点一次卡片确认该行出现 |
 
-做 2–4 时一起看，避免三次改同一处样式；1 是功能缺口，先做。
+做 2–4 时一起看，避免三次改同一处样式。
 
 ## 9. 环境状态（用户机器）
 
 - `~/.codebuddy/settings.json`：我们的 hooks + 用户自己的 bark 脚本并存。其中 `Notification` 与
-  `PreToolUse` 各有一条我们的 entry（`PreToolUse` 那条是遗留的，见队列 #1）
-- 备份：`/tmp/codebuddy-backups/20261021-223534/`（含 `settings.json` 与 `claude-settings.json`，`/tmp` 重启即失效）
+  `PreToolUse` 各有一条我们的 entry；`PreToolUse` 那条是 matcher=`AskUserQuestion`、指向
+  `~/.coder-island/hooks/coder-island-cb-event`（2026-10-22 起由安装器维护，旧的指向
+  `coder-island-event` 的条目已被替换）
+- 备份：`/tmp/codebuddy-backups/20261022-072848/`（含 `codebuddy-settings.json`、
+  `claude-settings.json`、本轮安装前的 `Coder Island.app`，`/tmp` 重启即失效）
 - `~/.claude/settings.json`：`PermissionRequest` 拆分两个 matcher（`AskUserQuestion` → ask 脚本，
   其余工具 → permission 脚本），事件 relay 挂在 6 个生命周期事件上
 - TTL 用户设置 = **300 秒**（`defaults read com.coderisland.app pendingRequestTTLSeconds`），
