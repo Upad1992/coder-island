@@ -592,66 +592,33 @@ enum ParserTests {
                     )
             },
             LogicTestCase(
-                "Newest transcript owned by another process is not adopted",
-                note: "another agent's transcript stays newest forever; adopting it pins a live row on someone else's unanswered question"
+                "The last conversation a process reported wins",
+                note: "after /clear only hooks know the new conversation; the session file keeps the old id"
             ) {
-                AgentManager.chosenConversationId(
-                    candidates: [
-                        (id: "other-agent", modified: now.addingTimeInterval(-60)),
-                        (id: "mine", modified: now.addingTimeInterval(-600)),
-                    ],
-                    currentId: "started-with",
-                    sessionPid: 83862,
-                    ownerByConversation: ["other-agent": 5503, "mine": 83862]
-                ) == "mine"
+                AgentManager.conversationForPid(
+                    83862,
+                    owners: [
+                        "before-clear": ConversationOwner(pid: 83862, lastSeen: 100),
+                        "after-clear": ConversationOwner(pid: 83862, lastSeen: 200),
+                    ]
+                ) == "after-clear"
             },
             LogicTestCase(
-                "A dead process' transcript is still not adopted",
-                note: "ownership is about who wrote the file, not who is running — a dead agent's newest file is exactly the trap"
+                "Conversations reported by another process are ignored",
+                note: "the row must never borrow a transcript another agent wrote — its unanswered question would follow forever"
             ) {
-                AgentManager.chosenConversationId(
-                    candidates: [
-                        (id: "dead-agent", modified: now.addingTimeInterval(-60)),
-                        (id: "unclaimed", modified: now.addingTimeInterval(-600)),
-                    ],
-                    currentId: "started-with",
-                    sessionPid: 83862,
-                    ownerByConversation: ["dead-agent": 5503]
-                ) == "unclaimed"
-            },
-            LogicTestCase(
-                "Unowned transcripts still fall back to newest",
-                note: "conversations that predate the mapping must behave exactly as before"
-            ) {
-                AgentManager.chosenConversationId(
-                    candidates: [
-                        (id: "older", modified: now.addingTimeInterval(-600)),
-                        (id: "newer", modified: now.addingTimeInterval(-60)),
-                    ],
-                    currentId: "started-with",
-                    sessionPid: 83862,
-                    ownerByConversation: [:]
-                ) == "newer"
-            },
-            LogicTestCase(
-                "Newest already being the current conversation is not a rename",
-                note: "returning the same id would churn the row on every scan"
-            ) {
-                AgentManager.chosenConversationId(
-                    candidates: [
-                        (id: "current", modified: now.addingTimeInterval(-60)),
-                        (id: "older", modified: now.addingTimeInterval(-600)),
-                    ],
-                    currentId: "current",
-                    sessionPid: 83862,
-                    ownerByConversation: [:]
+                AgentManager.conversationForPid(
+                    83862,
+                    owners: [
+                        "dead-agents-conversation": ConversationOwner(pid: 5503, lastSeen: 200),
+                    ]
                 ) == nil
-                    && AgentManager.chosenConversationId(
-                        candidates: [(id: "only", modified: now)],
-                        currentId: "current",
-                        sessionPid: 83862,
-                        ownerByConversation: [:]
-                    ) == nil
+            },
+            LogicTestCase(
+                "No report yet keeps the session file's id",
+                note: "an agent that started before this app must still get a row, from its own session file"
+            ) {
+                AgentManager.conversationForPid(83862, owners: [:]) == nil
             },
             LogicTestCase(
                 "Settings write backs up the previous contents",
