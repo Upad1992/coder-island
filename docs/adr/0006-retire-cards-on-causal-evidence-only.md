@@ -40,7 +40,13 @@
 | 用户点了按钮 / 勾选并提交 | 答复 | 现有 `respondToPermission` / `respondToAsk` |
 | TTL 到期 | 作废 | 现有 `sweepExpiredRequests` |
 | 该请求对应的工具调用完成（`tool_use_id` 相同） | 作废 | 新增，**严格正向匹配**，id 不同一律忽略 |
-| 对端进程消失 | 作废 | 新增，`getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID)` 在 `accept` 时取 pid，清扫时 `ENOTCONN` 即判死 |
+| 对端进程消失（**仅权限卡**） | 作废 | 新增，`getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID)` 在 `accept` 时取 pid，清扫时 `ENOTCONN` 即判死 |
+
+**「对端消失」只对权限卡成立（2026-10-21 修正）。** 它证明的是「没人能通过我们这条 socket
+作答」，而不是「这个问题已经不存在了」。权限请求上两者等价——我们是唯一通道；提问上不等价：
+答案由 CLI 自己的提问 UI 承载，那个 UI 可以比我们的 hook 子进程活得久。实测反例：一张提问卡
+在 18 秒时被 `peer-gone` 撤掉，而 CLI 仍在等用户作答（用户没点过任何东西，另一个 bark hook
+同时还在提示「等待回复」）。所以提问卡只认「答复」与「TTL」。
 
 `LOCAL_PEERPID` 实测可用（macOS 15.8.1，`sys/un.h:89`）：accept 后即可取到对端 helper 的
 pid；对端死后同一调用立刻返回 `-1 / ENOTCONN(57)`；客户端 `shutdown(SHUT_WR)` 之后仍成功

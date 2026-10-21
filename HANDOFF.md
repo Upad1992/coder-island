@@ -154,6 +154,12 @@ swift -e 'import CoreGraphics; CGWarpMouseCursorPosition(CGPoint(x: 735, y: 6))'
 - **用户在终端里点拒绝时没有信号**：工具不执行 → 没有 `PostToolUse` → 卡等到 TTL
 - **按 Esc 中断后卡片会滞留到 TTL**：实测 CLI 的 `interrupt` 分支**不杀** hook 子进程，
   那条 socket 仍活着，我们无从得知 turn 已放弃
+- **提问卡只认答复与 TTL**：`peer-gone` 对它不成立（实测 18 秒误撤，见 ADR 0006）。
+  代价是提问期间用户关掉终端后，卡会留到 TTL
+- **`ask` 动作的来源存疑**：2026-10-21 一次提问走的是 `ask` 分支，但转录在
+  `~/.claude/projects/` 下（Claude 会话），用户却说是 CodeBuddy 发起的；
+  而 CodeBuddy 的 `~/.codebuddy/settings.json` 里 `PermissionRequest` 只挂了 `permission-cb`，
+  二进制里也不引用 `~/.claude/settings.json`。至今没有解释
 - **活会话被套上死会话的对话文件**：**已修（`59e93b2` → `b35600e`）**。
   成因：`/clear` 后 session file 仍带旧 id，代码用「该目录里最新的 jsonl」当新会话，
   而死进程留下的转录往往最新，于是活进程的行显示的是别人的对话——包括一条永远没有结果的
