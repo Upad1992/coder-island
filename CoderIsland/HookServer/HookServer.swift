@@ -70,8 +70,14 @@ class HookServer {
         let requestId = UUID().uuidString
         let sessionId = json["session_id"] as? String ?? json["sessionId"] as? String ?? "unknown"
 
+        // CodeBuddy gets its own launcher script so the reply can be framed
+        // per platform (its `message` replaces the whole denial reason, while
+        // Claude appends to a standard one). Everything else about the request
+        // is byte-identical, so both actions share this branch.
+        let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy : .claude
+
         switch action {
-        case "permission":
+        case "permission", "permission-cb":
             // Dump full payload once so we can see what fields Claude Code actually sends.
             HookServer.dumpPayload(path: "/permission", body: body)
 
@@ -93,29 +99,10 @@ class HookServer {
             let inputDesc = describeToolInput(tool: toolName, input: toolInput)
             let cwd = json["cwd"] as? String ?? ""
 
-            // Parse permission_suggestions — Claude Code provides the exact rules
-            // that "allow and don't ask again" should add to settings.
-            var allowSuggestion: PermissionSuggestion? = nil
-            if let suggestions = json["permission_suggestions"] as? [[String: Any]] {
-                for suggestion in suggestions {
-                    guard (suggestion["type"] as? String) == "addRules",
-                          (suggestion["behavior"] as? String) == "allow",
-                          let rulesRaw = suggestion["rules"] as? [[String: Any]] else { continue }
-                    let rules: [(toolName: String, ruleContent: String)] = rulesRaw.compactMap { r in
-                        guard let tn = r["toolName"] as? String else { return nil }
-                        let content = r["ruleContent"] as? String ?? ""
-                        return (toolName: tn, ruleContent: content)
-                    }
-                    if !rules.isEmpty {
-                        allowSuggestion = PermissionSuggestion(
-                            destination: suggestion["destination"] as? String ?? "localSettings",
-                            behavior: "allow",
-                            rules: rules
-                        )
-                        break
-                    }
-                }
-            }
+            // Parse permission_suggestions — the agent tells us exactly which
+            // rule "allow and don't ask again" should persist. The two
+            // platforms use different shapes; see `parseAllowSuggestion`.
+            let allowSuggestion = HookServer.parseAllowSuggestion(from: json)
 
             let request = PermissionRequest(
                 id: requestId,
@@ -124,7 +111,8 @@ class HookServer {
                 description: inputDesc,
                 toolInput: toolInput,
                 cwd: cwd,
-                allowSuggestion: allowSuggestion
+                allowSuggestion: allowSuggestion,
+                origin: origin
             )
 
             pendingRequests[requestId] = PendingRequest(
@@ -133,7 +121,8 @@ class HookServer {
                 allowSuggestion: allowSuggestion,
                 originalToolInput: nil,
                 createdAt: Date(),
-                sessionId: sessionId
+                sessionId: sessionId,
+                origin: origin
             )
 
             DispatchQueue.main.async {
@@ -179,7 +168,8 @@ class HookServer {
                 allowSuggestion: nil,
                 originalToolInput: toolInput,
                 createdAt: Date(),
-                sessionId: sessionId
+                sessionId: sessionId,
+                origin: .claude
             )
             debugLog("[HookServer] Ask request created: id=\(requestId) q=\(question) opts=\(options.count)")
 
@@ -241,7 +231,8 @@ class HookServer {
             let body = HookServer.buildPermissionHookOutput(
                 decision: decision,
                 suggestion: pending.allowSuggestion,
-                message: message
+                message: message,
+                origin: pending.origin
             )
             pending.reply(Data(body.utf8))
         }
@@ -250,6 +241,17 @@ class HookServer {
     /// Back-compat shim so older callers still compile.
     func respondToPermission(requestId: String, allow: Bool) {
         respondToPermission(requestId: requestId, decision: allow ? .allow : .deny)
+    }
+
+    /// Dismiss a permission request here without deciding: reply "no decision"
+    /// so the CLI falls back to its own terminal prompt. This is the card's
+    /// corner ×, and it is what makes "jump back and answer there" possible
+    /// without first denying.
+    func cancelPermission(requestId: String) {
+        queue.async {
+            guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
+            pending.reply(Data("{}".utf8))
+        }
     }
 
     /// Build the exact JSON that a PermissionRequest hook must return to Claude Code.
@@ -261,7 +263,8 @@ class HookServer {
     static func buildPermissionHookOutput(
         decision: PermissionDecisionKind,
         suggestion: PermissionSuggestion?,
-        message: String = ""
+        message: String = "",
+        origin: PermissionOrigin = .claude
     ) -> String {
         var decisionObj: [String: Any] = [:]
         switch decision {
@@ -285,7 +288,21 @@ class HookServer {
         case .deny:
             decisionObj["behavior"] = "deny"
             let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            decisionObj["message"] = text.isEmpty ? "Denied in Coder Island" : text
+            // CodeBuddy replaces the whole denial reason with `message` and the
+            // host then prefixes `Error: `, so a bare instruction reads as if
+            // the tool itself failed. Claude appends our text to a standard
+            // "user denied" notice, so it must stay unwrapped.
+            switch origin {
+            case .claude:
+                decisionObj["message"] = text.isEmpty ? "Denied in Coder Island" : text
+            case .codebuddy:
+                // Phrased as an instruction, not a report: CodeBuddy surfaces
+                // this as a tool *error*, and a bare "the user said X" reads as
+                // a failure to explain rather than an instruction to follow.
+                decisionObj["message"] = text.isEmpty
+                    ? "The user denied this tool call. Do not retry it as-is."
+                    : "The user denied this tool call. Do not retry it as-is. Instead, do this: \(text)"
+            }
         }
 
         let output: [String: Any] = [
@@ -519,6 +536,47 @@ class HookServer {
         }
     }
 
+    /// Extract the rule that "allow and don't ask again" should persist.
+    ///
+    /// Claude sends `{type:"addRules", rules:[{toolName, ruleContent}], destination}` —
+    /// already the shape we send back. CodeBuddy sends
+    /// `{rule:{toolName, ruleContent?}, behavior, destination, label}`: a single
+    /// rule object and no `type`, so it has to be mapped into the same
+    /// `addRules` shape before it can be returned as `updatedPermissions`.
+    /// Both platforms accept `session` as a destination.
+    static func parseAllowSuggestion(from json: [String: Any]) -> PermissionSuggestion? {
+        guard let suggestions = json["permission_suggestions"] as? [[String: Any]] else { return nil }
+
+        for suggestion in suggestions {
+            guard (suggestion["behavior"] as? String) == "allow" else { continue }
+
+            if (suggestion["type"] as? String) == "addRules",
+               let rulesRaw = suggestion["rules"] as? [[String: Any]] {
+                let rules: [(toolName: String, ruleContent: String)] = rulesRaw.compactMap { r in
+                    guard let tn = r["toolName"] as? String else { return nil }
+                    return (toolName: tn, ruleContent: r["ruleContent"] as? String ?? "")
+                }
+                if !rules.isEmpty {
+                    return PermissionSuggestion(
+                        destination: suggestion["destination"] as? String ?? "localSettings",
+                        behavior: "allow",
+                        rules: rules
+                    )
+                }
+            }
+
+            if let rule = suggestion["rule"] as? [String: Any],
+               let toolName = rule["toolName"] as? String, !toolName.isEmpty {
+                return PermissionSuggestion(
+                    destination: suggestion["destination"] as? String ?? "session",
+                    behavior: "allow",
+                    rules: [(toolName: toolName, ruleContent: rule["ruleContent"] as? String ?? "")]
+                )
+            }
+        }
+        return nil
+    }
+
     /// Lightweight one-line log of every lifecycle event arriving at /event.
     /// Lets us count Pre/Post/Stop/UserPromptSubmit actually received.
     static func traceEventIngress(
@@ -592,6 +650,31 @@ struct PermissionRequest: Identifiable {
     var cwd: String = ""
     /// Suggestions from Claude Code about what "allow and don't ask again" should add.
     var allowSuggestion: PermissionSuggestion? = nil
+    /// Which CLI asked. Only changes how a denial is worded.
+    var origin: PermissionOrigin = .claude
+
+    /// Name shown on the card so a CodeBuddy prompt doesn't say "Claude".
+    var agentDisplayName: String {
+        origin == .codebuddy ? "CodeBuddy" : "Claude"
+    }
+
+    /// Whether "allow and don't ask again" can actually take effect.
+    ///
+    /// CodeBuddy 2.167.0's interactive path reads `decision.behavior` only and
+    /// returns before touching `updatedPermissions`, so the rule is silently
+    /// dropped (measured — see `docs/codebuddy-hooks.md` §9). Offering the
+    /// button would promise something the platform doesn't do.
+    var canPersistRule: Bool {
+        origin != .codebuddy
+    }
+}
+
+/// Which CLI a permission request came from. The decision schema is identical
+/// on both sides — only the wording of the denial reason has to differ, because
+/// CodeBuddy replaces its default reason with ours while Claude appends.
+enum PermissionOrigin {
+    case claude
+    case codebuddy
 }
 
 /// A single persist-rule suggestion from Claude Code's PermissionRequest hook payload.
@@ -651,6 +734,8 @@ private struct PendingRequest {
     /// Owning session, so the sweeper can take the matching banner off
     /// screen after the connection is released.
     let sessionId: String
+    /// Which CLI sent this request — decides how a denial reason is worded.
+    let origin: PermissionOrigin
 }
 
 private enum RequestType {

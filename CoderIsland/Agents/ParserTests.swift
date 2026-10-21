@@ -721,6 +721,73 @@ enum ParserTests {
                     (twice[$0] as? [[String: Any]])?.count ?? -1
                 }
                 return permissionCount == 1 && eventCounts.allSatisfy { $0 == 1 }
+            },
+            LogicTestCase(
+                "Allow-always suggestion parses Claude's shape",
+                note: "addRules + rules[] + localSettings"
+            ) {
+                let payload: [String: Any] = [
+                    "permission_suggestions": [[
+                        "type": "addRules",
+                        "behavior": "allow",
+                        "destination": "localSettings",
+                        "rules": [["toolName": "Bash", "ruleContent": "command:curl"]]
+                    ]]
+                ]
+                guard let s = HookServer.parseAllowSuggestion(from: payload),
+                      let rule = s.rules.first else { return false }
+                return s.destination == "localSettings"
+                    && rule.toolName == "Bash"
+                    && rule.ruleContent == "command:curl"
+            },
+            LogicTestCase(
+                "Allow-always suggestion parses CodeBuddy's shape",
+                note: "a single `rule` object and no `type`; must still map to addRules/session"
+            ) {
+                let payload: [String: Any] = [
+                    "permission_suggestions": [[
+                        "rule": ["toolName": "Bash"],
+                        "behavior": "allow",
+                        "destination": "session",
+                        "label": "Allow Bash for this session"
+                    ]]
+                ]
+                guard let s = HookServer.parseAllowSuggestion(from: payload),
+                      let rule = s.rules.first else { return false }
+                return s.destination == "session"
+                    && rule.toolName == "Bash"
+                    && rule.ruleContent.isEmpty
+            },
+            LogicTestCase(
+                "CodeBuddy cards hide the allow-always row",
+                note: "2.167.0 ignores updatedPermissions on the interactive path, so offering the button would promise something it can't do"
+            ) {
+                let claude = PermissionRequest(id: "1", sessionId: "s", toolName: "Bash",
+                                               description: "", toolInput: [:], origin: .claude)
+                let codebuddy = PermissionRequest(id: "2", sessionId: "s", toolName: "Bash",
+                                                  description: "", toolInput: [:], origin: .codebuddy)
+                return claude.canPersistRule && !codebuddy.canPersistRule
+            },
+            LogicTestCase(
+                "Deny reason keeps its context on CodeBuddy only",
+                note: "CodeBuddy replaces its default reason with ours, so a bare instruction looks like a tool failure"
+            ) {
+                let cb = HookServer.buildPermissionHookOutput(
+                    decision: .deny,
+                    suggestion: nil,
+                    message: "run it without rtk",
+                    origin: .codebuddy
+                )
+                let claude = HookServer.buildPermissionHookOutput(
+                    decision: .deny,
+                    suggestion: nil,
+                    message: "run it without rtk",
+                    origin: .claude
+                )
+                return cb.contains("The user denied this tool call")
+                    && cb.contains("run it without rtk")
+                    && !claude.contains("The user denied this tool call")
+                    && claude.contains("\"message\":\"run it without rtk\"")
             }
         ]
     }

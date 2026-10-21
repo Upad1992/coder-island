@@ -10,6 +10,10 @@ class HookInstaller {
     }()
 
     private let permissionScript = "coder-island-permission"
+    /// CodeBuddy asks for the same decision shape but words a denial
+    /// differently, so it gets its own launcher that tells the app which CLI
+    /// is calling (`permission-cb` instead of `permission`).
+    private let permissionCBScript = "coder-island-cb-permission"
     private let askScript = "coder-island-ask"
     private let eventScript = "coder-island-event"
     private let statusLineScript = "coder-island-statusline"
@@ -148,6 +152,14 @@ class HookInstaller {
         exit 0
         """
 
+        let permissionCBContent = """
+        #!/bin/bash
+        # Coder Island - CodeBuddy Permission Hook (launcher)
+        \(Self.appGuard)
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission-cb
+        exit 0
+        """
+
         let eventContent = """
         #!/bin/bash
         # Coder Island - Lifecycle Event Relay (launcher)
@@ -181,16 +193,19 @@ class HookInstaller {
         """
 
         let permissionPath = hookDir.appendingPathComponent(permissionScript)
+        let permissionCBPath = hookDir.appendingPathComponent(permissionCBScript)
         let askPath = hookDir.appendingPathComponent(askScript)
         let eventPath = hookDir.appendingPathComponent(eventScript)
         let statusLinePath = hookDir.appendingPathComponent(statusLineScript)
 
         try? permissionContent.write(to: permissionPath, atomically: true, encoding: .utf8)
+        try? permissionCBContent.write(to: permissionCBPath, atomically: true, encoding: .utf8)
         try? askContent.write(to: askPath, atomically: true, encoding: .utf8)
         try? eventContent.write(to: eventPath, atomically: true, encoding: .utf8)
         try? statusLineContent.write(to: statusLinePath, atomically: true, encoding: .utf8)
 
         chmod(permissionPath.path, 0o755)
+        chmod(permissionCBPath.path, 0o755)
         chmod(askPath.path, 0o755)
         chmod(eventPath.path, 0o755)
         chmod(statusLinePath.path, 0o755)
@@ -492,7 +507,7 @@ class HookInstaller {
 
         root["hooks"] = HookInstaller.mergingCodeBuddyHooks(
             into: root["hooks"] as? [String: Any] ?? [:],
-            permissionCommand: hookDir.appendingPathComponent(permissionScript).path,
+            permissionCommand: hookDir.appendingPathComponent(permissionCBScript).path,
             eventCommand: hookDir.appendingPathComponent(eventScript).path
         )
 

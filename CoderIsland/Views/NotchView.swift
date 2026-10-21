@@ -323,7 +323,8 @@ struct IslandView: View {
             request: req,
             onAllow: { viewModel.allowPermission(req.id) },
             onAllowAlways: { viewModel.allowPermissionAlways(req.id) },
-            onDeny: { message in viewModel.denyPermission(req.id, message: message) }
+            onDeny: { viewModel.denyPermission(req.id) },
+            onCancel: { viewModel.cancelPermission(req.id) }
         )
     }
 
@@ -848,7 +849,7 @@ struct ExpandedSizingView: View {
                     request: req,
                     onAllow: { },
                     onAllowAlways: { },
-                    onDeny: { _ in }
+                    onDeny: { }
                 )
             }
             if sessions.isEmpty && pendingPermissionsCount == 0 && pendingAsksCount == 0 {
@@ -916,7 +917,8 @@ struct SessionCard: View {
                     request: perm,
                     onAllow: { viewModel.allowPermission(perm.id) },
                     onAllowAlways: { viewModel.allowPermissionAlways(perm.id) },
-                    onDeny: { message in viewModel.denyPermission(perm.id, message: message) }
+                    onDeny: { viewModel.denyPermission(perm.id) },
+                    onCancel: { viewModel.cancelPermission(perm.id) }
                 )
             } else if let hookAsk = viewModel.pendingAsks.first(where: { $0.sessionId == session.id }) {
                 AskCardSwiftUI(
@@ -1083,6 +1085,24 @@ struct CompactSpriteAndIndicator: View {
                 isDimmed: dimmed
             )
             .padding(.leading, indicatorPad)
+        }
+    }
+}
+
+extension NotchWindowViewModel {
+    /// The permission card's corner ×: drop the card and hand the decision back
+    /// to the CLI's own prompt by replying "no decision".
+    ///
+    /// Deliberately lives here instead of `NotchWindow.swift` — that file is a
+    /// red line (the window layer is not to be modified).
+    func cancelPermission(_ id: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            withAnimation(Self.expandAnimation) {
+                self.pendingPermissions.removeAll { $0.id == id }
+            }
+            HookServer.shared.cancelPermission(requestId: id)
+            self.onStateChange?(self.isExpanded)
         }
     }
 }

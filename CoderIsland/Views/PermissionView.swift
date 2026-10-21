@@ -1,15 +1,21 @@
 import SwiftUI
 
 /// Permission card shown inline inside a SessionCard, mirroring AskCardSwiftUI.
-/// Displays Claude Code's 3 standard options: Allow once, Allow + don't ask again, Deny.
+/// Three affordances: Allow once, Allow + don't ask again, Deny — plus a corner
+/// dismiss that hands the decision back to the CLI's own terminal prompt.
+///
+/// There is deliberately no "tell it what to do instead" box: neither Claude nor
+/// CodeBuddy treats a denial reason as an instruction, so the field only invited
+/// people to write text that got read as an error. Reasons are written in the
+/// agent's own terminal after jumping back.
 struct PermissionBannerView: View {
     let request: PermissionRequest
     let onAllow: () -> Void
     let onAllowAlways: () -> Void
-    /// Receives the optional "what to do instead" text. Empty means a plain deny.
-    let onDeny: (String) -> Void
-
-    @State private var denyReason = ""
+    /// Plain denial.
+    let onDeny: () -> Void
+    /// Dismiss here without deciding; the CLI falls back to its own prompt.
+    var onCancel: (() -> Void)? = nil
 
     private let orangeColor = Color.orange
     private let optBg = Color(red: 0.32, green: 0.22, blue: 0.08)
@@ -35,6 +41,12 @@ struct PermissionBannerView: View {
         return "Yes, and don't ask again for \(request.toolName)"
     }
 
+    /// The middle row only appears when we both have a rule to persist *and*
+    /// the platform actually honours it — see `PermissionRequest.canPersistRule`.
+    private var showsAllowAlwaysRow: Bool {
+        request.allowSuggestion != nil && request.canPersistRule
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header line with tool tag
@@ -47,6 +59,17 @@ struct PermissionBannerView: View {
                     .foregroundColor(orangeColor)
                 Spacer()
                 TagBadge(text: request.toolName)
+                if let onCancel {
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.gray)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss here and answer in the terminal instead")
+                }
             }
 
             // Claude Code-style body: tool title → primary content → description
@@ -72,44 +95,16 @@ struct PermissionBannerView: View {
             // 3 numbered option rows (matches AskCardSwiftUI styling)
             VStack(spacing: 6) {
                 PermissionOptionRow(index: 0, label: "Yes", tint: orangeColor, bg: optBg, action: onAllow)
-                if request.allowSuggestion != nil {
+                if showsAllowAlwaysRow {
                     PermissionOptionRow(index: 1, label: allowAlwaysLabel, tint: orangeColor, bg: optBg, action: onAllowAlways)
                 }
                 PermissionOptionRow(
-                    index: request.allowSuggestion != nil ? 2 : 1,
-                    label: "No, and tell Claude what to do differently",
+                    index: showsAllowAlwaysRow ? 2 : 1,
+                    label: "No",
                     tint: Color.red.opacity(0.75),
                     bg: Color(red: 0.32, green: 0.1, blue: 0.1),
-                    action: submitDeny
+                    action: onDeny
                 )
-
-                // Always visible, matching the ask card: whatever is in the
-                // box becomes the deny message, an empty send is a plain deny.
-                HStack(spacing: 6) {
-                    TextField("Tell Claude what to do instead — send empty to just deny", text: $denyReason)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.white)
-                        .padding(6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color.white.opacity(0.08))
-                        )
-                        .onSubmit { submitDeny() }
-
-                    Button(action: submitDeny) {
-                        Text("Send")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.red.opacity(0.35))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
             }
         }
         .padding(.horizontal, 14)
@@ -117,25 +112,20 @@ struct PermissionBannerView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func submitDeny() {
-        let trimmed = denyReason.trimmingCharacters(in: .whitespacesAndNewlines)
-        denyReason = ""
-        onDeny(trimmed)
-    }
-
     private func questionTitle(toolName: String) -> String {
+        let who = request.agentDisplayName
         switch toolName {
-        case "WebFetch": return "Do you want to allow Claude to fetch this content?"
-        case "WebSearch": return "Do you want to allow Claude to run this web search?"
-        case "Bash": return "Do you want to allow Claude to run this command?"
-        case "Edit", "MultiEdit": return "Do you want to allow Claude to edit this file?"
-        case "Write": return "Do you want to allow Claude to write this file?"
-        case "Read": return "Do you want to allow Claude to read this file?"
-        case "NotebookEdit": return "Do you want to allow Claude to edit this notebook?"
-        case "Glob": return "Do you want to allow Claude to run this glob?"
-        case "Grep": return "Do you want to allow Claude to run this grep?"
-        case "Task": return "Do you want to allow Claude to launch this subagent?"
-        default: return "Do you want to allow Claude to use \(toolName)?"
+        case "WebFetch": return "Do you want to allow \(who) to fetch this content?"
+        case "WebSearch": return "Do you want to allow \(who) to run this web search?"
+        case "Bash": return "Do you want to allow \(who) to run this command?"
+        case "Edit", "MultiEdit": return "Do you want to allow \(who) to edit this file?"
+        case "Write": return "Do you want to allow \(who) to write this file?"
+        case "Read": return "Do you want to allow \(who) to read this file?"
+        case "NotebookEdit": return "Do you want to allow \(who) to edit this notebook?"
+        case "Glob": return "Do you want to allow \(who) to run this glob?"
+        case "Grep": return "Do you want to allow \(who) to run this grep?"
+        case "Task": return "Do you want to allow \(who) to launch this subagent?"
+        default: return "Do you want to allow \(who) to use \(toolName)?"
         }
     }
 
