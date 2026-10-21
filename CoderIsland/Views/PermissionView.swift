@@ -54,6 +54,19 @@ struct PermissionBannerView: View {
         AgentCapabilitySettings.isEnabled(.approve, for: request.origin.agentType)
     }
 
+    /// The corner × means different things on the two platforms, so one tooltip
+    /// cannot be right for both (SRS 6.4, measured 2026-10-21). Claude's own
+    /// prompt is already on screen next to our card, so the × only removes our
+    /// copy; CodeBuddy's dialog appears only after we decline to decide.
+    private var dismissHelp: String {
+        switch request.origin {
+        case .codebuddy:
+            return "Close this card — the prompt then appears in the terminal"
+        case .claude:
+            return "Hide this card — the same prompt is still open in the terminal"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header line with tool tag
@@ -75,7 +88,7 @@ struct PermissionBannerView: View {
                             .background(Circle().fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
-                    .help("Dismiss here and answer in the terminal instead")
+                    .help(dismissHelp)
                 }
             }
 
@@ -241,6 +254,10 @@ struct AskCardSwiftUI: View {
     /// The CLI wants several options ticked and submitted together. Rendered as
     /// toggles plus an explicit Submit, because a click no longer answers it.
     var multiSelect: Bool = false
+    /// Read-only cards have no channel back to the agent, so the whole card is
+    /// the way to the terminal. Without it the option rows look like buttons
+    /// and a click "does nothing" — the exact complaint in SRS 6.5.
+    var onOpenTerminal: (() -> Void)? = nil
 
     @State private var customAnswer = ""
     @State private var picked: Set<String> = []
@@ -249,6 +266,16 @@ struct AskCardSwiftUI: View {
     private let optBg = Color(red: 0.1, green: 0.3, blue: 0.32)
 
     var body: some View {
+        if showTerminalHint, let onOpenTerminal {
+            Button(action: onOpenTerminal) { content }
+                .buttonStyle(.plain)
+                .help("Open the terminal to answer there")
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Show user's message that triggered this ask
             if let msg = userMessage, !msg.isEmpty {
@@ -284,22 +311,28 @@ struct AskCardSwiftUI: View {
 
             VStack(spacing: 6) {
                 ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                    SwiftUIOptionRow(
-                        index: index,
-                        label: option.label,
-                        desc: option.description,
-                        tealColor: tealColor,
-                        optBg: optBg,
-                        selected: multiSelect && picked.contains(option.label)
-                    ) {
-                        if multiSelect {
-                            if picked.contains(option.label) {
-                                picked.remove(option.label)
+                    if showTerminalHint {
+                        // Nothing here can submit, so nothing here looks like it
+                        // can: no number, no hover fill, no button chrome.
+                        ReadOnlyOptionRow(label: option.label, desc: option.description)
+                    } else {
+                        SwiftUIOptionRow(
+                            index: index,
+                            label: option.label,
+                            desc: option.description,
+                            tealColor: tealColor,
+                            optBg: optBg,
+                            selected: multiSelect && picked.contains(option.label)
+                        ) {
+                            if multiSelect {
+                                if picked.contains(option.label) {
+                                    picked.remove(option.label)
+                                } else {
+                                    picked.insert(option.label)
+                                }
                             } else {
-                                picked.insert(option.label)
+                                onSelect(option.label)
                             }
-                        } else {
-                            onSelect(option.label)
                         }
                     }
                 }
@@ -391,6 +424,39 @@ struct AskCardSwiftUI: View {
             customAnswer = ""
             onSelect(trimmed)
         }
+    }
+}
+
+// MARK: - Read-only option row
+
+/// One option on a card we cannot answer. Same text as a clickable row, none of
+/// its affordances: no number, no hover, no button. The fill is an explicit RGB
+/// because a low-alpha white over black is eaten by the compositor at this size
+/// (see `PendingTabStrip.selectedFill`).
+private struct ReadOnlyOptionRow: View {
+    let label: String
+    let desc: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white.opacity(0.7))
+            if !desc.isEmpty {
+                Text(desc)
+                    .font(.system(size: 11))
+                    .foregroundColor(.gray.opacity(0.7))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(red: 0.14, green: 0.16, blue: 0.18))
+        )
     }
 }
 

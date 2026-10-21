@@ -663,6 +663,15 @@ class NotchWindowViewModel: ObservableObject {
     @Published var isExpanded = false
     @Published var pendingPermissions: [PermissionRequest] = []
     @Published var pendingAsks: [AskRequest] = []
+
+    /// Requests that just ended without an answer. They stay on screen, greyed
+    /// out, for `retireFadeDuration` before being removed, so the disappearance
+    /// reads as "closed" instead of "my click did nothing" (SRS 6.3).
+    @Published var retiringRequestIds: Set<String> = []
+
+    /// Long enough to register, short enough not to hold the queue up.
+    static let retireFadeDuration: TimeInterval = 0.45
+
     /// Which queue tab the user is looking at.
     ///
     /// This lives on the view model rather than the view because
@@ -789,14 +798,21 @@ class NotchWindowViewModel: ObservableObject {
     /// vanish at once. See docs/adr/0006-retire-cards-on-causal-evidence-only.md.
     func expirePendingRequest(id: String) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            let fallback = self.pendingSelectionFallback()
-            withAnimation(Self.expandAnimation) {
-                self.pendingPermissions.removeAll { $0.id == id }
-                self.pendingAsks.removeAll { $0.id == id }
+            guard let self = self, !self.retiringRequestIds.contains(id) else { return }
+            // Mark first, remove a beat later: a card that vanishes silently
+            // reads as a misclick. Answering a card still removes it at once —
+            // the fade exists for endings the user did not cause.
+            self.retiringRequestIds.insert(id)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.retireFadeDuration) {
+                let fallback = self.pendingSelectionFallback()
+                withAnimation(Self.expandAnimation) {
+                    self.pendingPermissions.removeAll { $0.id == id }
+                    self.pendingAsks.removeAll { $0.id == id }
+                    self.retiringRequestIds.remove(id)
+                }
+                self.reconcileSelection(preferredFallback: fallback)
+                self.onStateChange?(self.isExpanded)
             }
-            self.reconcileSelection(preferredFallback: fallback)
-            self.onStateChange?(self.isExpanded)
         }
     }
 

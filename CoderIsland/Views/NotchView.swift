@@ -1021,11 +1021,12 @@ struct SessionCard: View {
                     AskCardSwiftUI(
                         question: hookAsk.question,
                         options: hookAsk.options,
-                        onSelect: { _ in session.jumpToTerminal() },
+                        onSelect: { _ in },
                         showTerminalHint: true,
                         terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
                         userMessage: session.lastUserMessage,
-                        multiSelect: hookAsk.multiSelect
+                        multiSelect: hookAsk.multiSelect,
+                        onOpenTerminal: { session.jumpToTerminal() }
                     )
                 } else {
                     AskCardSwiftUI(
@@ -1041,9 +1042,10 @@ struct SessionCard: View {
                 AskCardSwiftUI(
                     question: session.askQuestion ?? "",
                     options: session.askOptions ?? [],
-                    onSelect: { _ in session.jumpToTerminal() },
+                    onSelect: { _ in },
                     showTerminalHint: true,
-                    userMessage: session.lastUserMessage
+                    userMessage: session.lastUserMessage,
+                    onOpenTerminal: { session.jumpToTerminal() }
                 )
             }
         }
@@ -1056,11 +1058,53 @@ struct SessionCard: View {
                 .stroke(hasAttentionCard ? Color.white.opacity(0.15) : Color.clear, lineWidth: 1)
         )
         .onHover { isHovered = $0 }
+        .retiringCard(isRetiring)
+    }
+
+    /// True while the request this card shows just ended without an answer.
+    private var isRetiring: Bool {
+        if let perm = pendingPermission, viewModel.retiringRequestIds.contains(perm.id) {
+            return true
+        }
+        if let ask = viewModel.pendingAsks.first(where: { $0.sessionId == session.id }) {
+            return viewModel.retiringRequestIds.contains(ask.id)
+        }
+        return false
+    }
+}
+
+/// Dim the card and label it for the beat between "retired" and "gone" (SRS 6.3).
+/// Answering a card still removes it immediately — this marks the endings the
+/// user did not cause, where a silent disappearance looks like a failed click.
+private struct RetiringCardModifier: ViewModifier {
+    let isRetiring: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isRetiring ? 0.45 : 1)
+            .overlay(alignment: .topTrailing) {
+                if isRetiring {
+                    Text("Closed")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.9))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(red: 0.22, green: 0.22, blue: 0.24)))
+                        .padding(8)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: isRetiring)
+            .allowsHitTesting(!isRetiring)
+    }
+}
+
+extension View {
+    func retiringCard(_ isRetiring: Bool) -> some View {
+        modifier(RetiringCardModifier(isRetiring: isRetiring))
     }
 }
 
 // MARK: - Pending Tabs (queue tab strip)
-
 /// One entry in the queue tab strip.
 ///
 /// Permission requests and ask requests are different types with different
@@ -1143,40 +1187,44 @@ struct PendingTabCard: View {
     let interactive: Bool
 
     var body: some View {
-        if let session = sessions.first(where: { $0.id == tab.sessionId }) {
-            SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
-        } else if let perm = viewModel.pendingPermissions.first(where: { $0.id == tab.id }) {
-            PermissionBannerView(
-                request: perm,
-                onAllow: { if interactive { viewModel.allowPermission(perm.id) } },
-                onAllowAlways: { if interactive { viewModel.allowPermissionAlways(perm.id) } },
-                onDeny: { if interactive { viewModel.denyPermission(perm.id) } },
-                onCancel: cancelAction(perm.id)
-            )
-        } else if let ask = viewModel.pendingAsks.first(where: { $0.id == tab.id }) {
-            if ask.readOnly {
-                AskCardSwiftUI(
-                    question: ask.question,
-                    options: ask.options,
-                    onSelect: { _ in
-                        if interactive {
-                            sessions.first(where: { $0.id == ask.sessionId })?.jumpToTerminal()
+        Group {
+            if let session = sessions.first(where: { $0.id == tab.sessionId }) {
+                SessionCard(session: session, viewModel: viewModel, agentManager: agentManager)
+            } else if let perm = viewModel.pendingPermissions.first(where: { $0.id == tab.id }) {
+                PermissionBannerView(
+                    request: perm,
+                    onAllow: { if interactive { viewModel.allowPermission(perm.id) } },
+                    onAllowAlways: { if interactive { viewModel.allowPermissionAlways(perm.id) } },
+                    onDeny: { if interactive { viewModel.denyPermission(perm.id) } },
+                    onCancel: cancelAction(perm.id)
+                )
+            } else if let ask = viewModel.pendingAsks.first(where: { $0.id == tab.id }) {
+                if ask.readOnly {
+                    AskCardSwiftUI(
+                        question: ask.question,
+                        options: ask.options,
+                        onSelect: { _ in },
+                        showTerminalHint: true,
+                        terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
+                        multiSelect: ask.multiSelect,
+                        onOpenTerminal: {
+                            if interactive {
+                                sessions.first(where: { $0.id == ask.sessionId })?.jumpToTerminal()
+                            }
                         }
-                    },
-                    showTerminalHint: true,
-                    terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
-                    multiSelect: ask.multiSelect
-                )
-            } else {
-                AskCardSwiftUI(
-                    question: ask.question,
-                    options: ask.options,
-                    onSelect: { label in if interactive { viewModel.answerAsk(ask.id, answer: label) } },
-                    onCancel: cancelAskAction(ask.id),
-                    multiSelect: ask.multiSelect
-                )
+                    )
+                } else {
+                    AskCardSwiftUI(
+                        question: ask.question,
+                        options: ask.options,
+                        onSelect: { label in if interactive { viewModel.answerAsk(ask.id, answer: label) } },
+                        onCancel: cancelAskAction(ask.id),
+                        multiSelect: ask.multiSelect
+                    )
+                }
             }
         }
+        .retiringCard(viewModel.retiringRequestIds.contains(tab.id))
     }
 
     private func cancelAction(_ id: String) -> (() -> Void)? {
