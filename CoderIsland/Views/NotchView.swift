@@ -460,7 +460,7 @@ struct IslandView: View {
                         .ignoresSafeArea()
                 }
 
-                VStack(alignment: .trailing, spacing: 6) {
+                VStack(alignment: .trailing, spacing: 4) {
                     Button {
                         showControlMenu.toggle()
                     } label: {
@@ -493,7 +493,7 @@ struct IslandView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 5)
                                 .contentShape(Rectangle())
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -517,7 +517,7 @@ struct IslandView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 5)
                                 .contentShape(Rectangle())
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -539,7 +539,7 @@ struct IslandView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 5)
                                 .contentShape(Rectangle())
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -553,20 +553,23 @@ struct IslandView: View {
                             }
                         }
                         .padding(6)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.white)
                         .frame(minWidth: 170, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: true)
                         .background(
+                            // Opaque on purpose: a 0.92 alpha let the row text
+                            // underneath show through and read as an overlap
+                            // (measured 2026-10-22). Explicit RGB, not
+                            // translucent white over black.
                             RoundedRectangle(cornerRadius: 12)
-                                .fill(Color.black.opacity(0.92))
+                                .fill(Color(red: 0.08, green: 0.08, blue: 0.09))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 12)
                                         .stroke(Color.white.opacity(0.16), lineWidth: 1)
                                 )
                         )
                         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .padding(.top, 2)
                     }
                 }
             }
