@@ -328,6 +328,10 @@ class AgentManager: ObservableObject {
                         }
                         self.sessions.append(session)
                         self.knownSessionIds.insert(session.id)
+                        islandTrace(
+                            "row-add",
+                            "agent=\(session.agentType.rawValue) id=\(session.id) pid=\(session.pid)"
+                        )
                         self.traceStatusTransition(
                             event: "session_appeared",
                             session: session,
@@ -505,6 +509,11 @@ class AgentManager: ObservableObject {
                 self.sessions.removeAll { session in
                     if !activeIds.contains(session.id) {
                         self.knownSessionIds.remove(session.id)
+                        islandTrace(
+                            "row-remove",
+                            "agent=\(session.agentType.rawValue) id=\(session.id) pid=\(session.pid)"
+                            + " reason=\(self.dropReason(for: session))"
+                        )
                         return true
                     }
                     return false
@@ -1480,6 +1489,20 @@ class AgentManager: ObservableObject {
             ))
         }
         return sessions
+    }
+
+    /// Why a row just disappeared, using the vocabulary in `CONTEXT.md`.
+    /// Only CodeArts can be attributed precisely: its rows come from an
+    /// in-memory registry, so "entry gone" means TTL fired and "still
+    /// registered but the pid is dead" means the session ended. For every
+    /// other platform the scanner merely stopped reporting the session, which
+    /// is not a cause.
+    private func dropReason(for session: AgentSession) -> String {
+        guard session.agentType == .codeArts else { return "scan-absent" }
+        let registered = codeArtsRegistryQueue.sync { codeArtsSessions[session.id] != nil }
+        if !registered { return "ttl" }
+        if !Self.isProcessRunning(pid: session.pid) { return "pid-gone" }
+        return "unknown"
     }
 
     // MARK: - Codex
