@@ -194,10 +194,18 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 10. **`Retire` 只记录「作废」**：用户点按钮答复不写日志。想证明卡片没被撤，必须日志 + 截图。
 11. **同一个 `×` 在权限卡与提问卡上语义不同**（撤回 vs 拒绝），在 Claude 与 CodeBuddy 上后果也不同
     —— 完整对照见 `docs/card-actions.md`，改这块之前先读它。
-12. **`trustedDirectories` 里的项目不会弹权限卡**（2026-10-22 实测）：本仓库在该列表里（`~/.codebuddy/settings.json:185`），
-    同一批发 `git log` + `git status` 都直接执行，日志只有两条 `PostToolUse`、没有任何 `PermissionRequest`。
-    所以**要造待决请求必须换一个非受信目录**（`/tmp/ci-probe` 已备好）；反过来，想在日常项目里验弹卡本身就是白费。
-    同一批两个 Bash 调用确实并行派发（两条 `PostToolUse` 同一秒），缺的只是「门」。
+12. **`trustedDirectories` 里的项目不会弹权限卡**（2026-10-22 实测）：本仓库在该列表里（`~/.codebuddy/settings.json`），
+    同一批发 `git log` + `git status` 都直接执行，日志只有 `PostToolUse`、没有任何 `PermissionRequest`。
+    要造待决请求必须换目录。注意**信任对话框本身不会关掉询问**（`/private/tmp/ci-probe` 加进列表后仍弹卡），
+    所以本仓库不弹卡另有原因，仍未查明。
+13. **同一批工具调用是串行的**（2026-10-22 实测）：`touch` + `git status` 同批发出，`touch` 被卡挡住的 99 秒里
+    `git status` 一次 `PostToolUse` 都没有，作答后两者才顺序完成。**别把「两条 `PostToolUse` 同一秒」当并行证据**
+    ——日志只到秒。
+14. **嵌套/无头 `codebuddy` 的三个坑**（2026-10-22 实测）：
+    - `-p` 模式**不询问权限**，直接 deny，日志里没有 `PermissionRequest`（模型原话「non-interactive mode 无法提示授权」）
+    - 嵌套交互式实例必须显式 `--port`，否则与父会话的固定端口冲突（`Failed to start server. Is port … in use?`）
+    - 用 `timeout` 包 `codebuddy -p` 会**留下孤儿进程**：本次留下 pid 3863，之后自行继续读写文件并反复弹权限卡，
+      用户点掉的其实是它的卡。收尾必须 `ps ax | grep codebuddy` 自查，别只看 `timeout` 的退出码。
 
 ## 8. 下一步：任务队列
 
@@ -219,7 +227,7 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 | 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ✅ 2026-10-22 | 走「整卡一个动作」：只读卡选项无序号、无 hover、整卡点=跳回终端；截图已验 |
 | 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ✅ 2026-10-22 | tooltip 按平台分叉：Claude 说「只是隐藏，终端那份还开着」，CodeBuddy 说「关掉后终端才弹」 |
 | 4 | SRS 6.3：作废时的轻量反馈 | ✅ 2026-10-22 | `retiringRequestIds` + 0.45s：变暗 + 右上「Closed」角标后移除；截图只抓到变暗那一帧，角标与它同一个 modifier |
-| 5 | 真实双调用并发验收 | ⬜ 阻塞在环境 | 本仓库在 `trustedDirectories` 里，**不会弹卡**（§7 第 12 条）。做法：在 `/tmp/ci-probe`（已 `git init`）新开 CodeBuddy 会话，同一批发 `touch a.txt` + `git status --short`，前者弹卡后者跑完 |
+| 5 | 真实双调用并发验收 | ⛔ 不可构造（CodeBuddy 串行） | 2026-10-22 实测：卡挂起 99 秒期间，同批的 `git status` 没有任何事件；作答后两者才顺序完成。要真验只能去 Claude（并行成立与否也未知），而 Claude 的卡是 nil id，只能证 nil 分支。现有覆盖：`eventCompletesPendingRequest` 四条单测 + 两张卡按各自 id 撤的合成测试 |
 | 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
 | 7 | 阶段 7：CodeArts CLI 调研 | ✅ 2026-10-22 | 结论：opencode 分支，插件钩子里有 `permission.ask`（可作答）；代价是往插件目录放 JS，且仍缺两项探针。见 `docs/codearts-investigation.md` |
 | 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | `Answer id=… decision=…`；待用户点一次卡片确认该行出现 |
