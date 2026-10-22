@@ -7,6 +7,7 @@ enum AgentType: String, CaseIterable, Identifiable {
     case codex = "codex"
     case codebuddy = "codebuddy"
     case trae = "trae"
+    case codeArts = "codearts"
 
     var id: String { rawValue }
 
@@ -16,6 +17,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         case .codex: return "Codex"
         case .codebuddy: return "CodeBuddy"
         case .trae: return "Trae"
+        case .codeArts: return "CodeArts"
         }
     }
 }
@@ -46,12 +48,16 @@ extension AgentType {
     /// Claude and CodeBuddy return a decision from a hook, Codex only has
     /// polled state, so it can notify and jump but never answer.
     /// Trae joins in phase 5 with notify + jump (ADR 0004).
+    /// CodeArts is a plugin inside the agent process: notify and jump are safe,
+    /// approve is held back because the event-style write-back is unusable and
+    /// the blocking route is not verified yet (ADR 0008).
     var capabilities: Set<AgentCapability> {
         switch self {
         case .claudeCode: return [.notify, .approve, .jump]
         case .codebuddy: return [.notify, .approve, .jump]
         case .codex: return [.notify, .jump]
         case .trae: return [.notify, .jump]
+        case .codeArts: return [.notify, .jump]
         }
     }
 }

@@ -97,6 +97,14 @@ struct AgentRowView: View {
                             colorOverride: waitingColor ?? Color(red: 0.55, green: 0.34, blue: 0.95)
                         )
                         .opacity(isDimmed ? 0.5 : 1)
+                    case .codeArts:
+                        // TODO(codearts): dedicated pixel character. Same
+                        // borrowing trick, tinted blue so it isn't a third lookalike.
+                        CodeBuddyPixelChar(
+                            isAnimating: isActive,
+                            colorOverride: waitingColor ?? Color(red: 0.13, green: 0.55, blue: 0.84)
+                        )
+                        .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -294,6 +302,8 @@ struct SessionStatusIndicator: View {
         case .codebuddy:  return Color(red: 0.61, green: 0.55, blue: 1.00)
         // TODO(trae): placeholder brand purple — revisit with the pixel character.
         case .trae:       return Color(red: 0.55, green: 0.34, blue: 0.95)
+        // TODO(codearts): placeholder brand blue — revisit with the pixel character.
+        case .codeArts:   return Color(red: 0.13, green: 0.55, blue: 0.84)
         }
     }
 

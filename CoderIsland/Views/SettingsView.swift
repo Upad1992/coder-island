@@ -225,6 +225,8 @@ struct SettingsView: View {
             capabilityRow(for: .codebuddy)
             rowDivider
             capabilityRow(for: .trae)
+            rowDivider
+            capabilityRow(for: .codeArts)
         }
 
         sectionTitle("Interaction")
@@ -1065,6 +1067,9 @@ struct SettingsView: View {
                 case .trae:
                     // TODO(trae): dedicated pixel character — borrowing CodeBuddy's until designed.
                     CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                case .codeArts:
+                    // TODO(codearts): dedicated pixel character — borrowing CodeBuddy's until designed.
+                    CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 }
             }
             .scaleEffect(1.2)
@@ -1120,6 +1125,9 @@ struct SettingsView: View {
                             CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                         case .trae:
                             // TODO(trae): dedicated pixel character — borrowing CodeBuddy's until designed.
+                            CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                        case .codeArts:
+                            // TODO(codearts): dedicated pixel character — borrowing CodeBuddy's until designed.
                             CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                         }
                     }
