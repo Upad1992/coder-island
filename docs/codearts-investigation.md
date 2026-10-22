@@ -217,7 +217,7 @@ await ctx.client.postSessionIdPermissionsPermissionId({
 | # | 问题 | 结果 |
 |---|---|---|
 | 1 | 插件是否被加载 | ✅ 加载。生效目录 = **`~/.codeartsdoer/plugins/`**（复数），`kernel_data_dir=cli-data` 确认是 CLI 内核不是 GUI |
-| 2 | `permission.ask` 的 input 实际形状 | ✅ 字段为 `permission` / `patterns` / `always` / `metadata` / `sessionID` / `tool` / `ruleset`；**确实没有 `id`**；output 默认 `{status:"ask"}` |
+| 2 | `permission.ask` 的 input 实际形状 | ✅ 字段为 `permission` / `patterns` / `always` / `metadata` / `sessionID`；**确实没有 `id`**；output 默认 `{status:"ask"}`。⚠️ **没有 `tool` 字段**（静态取证时以为有，实现时 dump 到的真实 payload 里不存在，见 §9） |
 | 3 | 写回是否可达 | ❌ **不可达**。ctx client 没有 `permission` 命名空间；原型上的 `postSessionIdPermissionsPermissionId` 在 TUI 模式下**永久挂住**（既不 resolve 也不 reject） |
 | 4 | 提问是否只有事件 | ✅ 只有事件。`tool.before question` 之后直接是 `event question.asked`，**中间没有 `permission.ask`**；且 ctx client 上连 `question` 命名空间都没有 |
 
@@ -289,3 +289,44 @@ await ctx.client.postSessionIdPermissionsPermissionId({
 2. GUI 的 session id 格式与 `codearts-data/opencode.db` 的对应关系
 3. GUI 跳回方式：激活 App + URL scheme（`codearts-agent://`）能否定位到具体会话窗口
 4. GUI 下 `serverUrl` 是真实端口还是仍是 `opencode.internal`
+
+---
+
+## 9. 就地批准实现后的实测（2026-10-22）
+
+阻塞式路线按 ADR 0008 接通，允许 / 拒绝都验证过。实现过程中推翻了三条原本的假设，
+也踩到了三个 socket 运行时怪癖——它们全部只在「Node 客户端 + 我们的半关闭协议」这个组合下出现。
+
+### 9.1 `permission.ask` 的 input 没有 `tool`
+
+dump 到的真实 payload（`edit` 一次，截断）：
+
+```
+{"permission":"edit","patterns":["Users/hezi/Downloads/test_write_edit.md"],
+ "always":["*"],
+ "metadata":{"filepath":"…","diff":"Index: …"},
+ "sessionID":"ses_e9c8…"}
+```
+
+`permission` 取值为 `edit` / `read` / `external_directory_read` / `sandbox_risk_command`。
+卡上的工具名只能从 `permission` 取，`tool` 那条静态结论是错的。
+
+### 9.2 三个 socket 怪癖
+
+| 现象 | 实测 | 对策 |
+|---|---|---|
+| 客户端半关闭后读不到回执 | Node `net.connect` 0–2/10，`allowHalfOpen: true` 无效；同服务 Python 客户端 10/10 | 服务端**只对 `permission-ca`** 允许「JSON 完整即分发」，客户端保持连接读回执（不改其他动作的 EOF 语义） |
+| 连接被接受但 `connect` 事件从不触发 | 3 次里 1 次：app 有 `conn-accept`、无 `conn-handled`，客户端 100 秒后超时 | 2 秒握手超时 → 销毁重试（最多 3 次） |
+| 写入阶段被 RST | `EPIPE` 在 1–3ms 内，app 完全没见到请求 | 同上，靠握手/写完成判据触发重试 |
+
+### 9.3 一条踩过的错误设计
+
+超时之后**不能**重试。超时意味着服务端很可能已经收下请求并正在等用户；再发一次会把
+100 秒的阻塞变成 200 秒（实测），还可能在服务端留下第二张卡。重试的唯一合法条件是
+「请求根本没写出去」。
+
+### 9.4 已知代价（接受）
+
+- 卡片只有「允许 / 拒绝」，没有「始终允许」——钩子层不持久化。
+- 卡片无法按 `tool_use_id` 精确回收：input 里没有 id，只能靠决定、peer-gone 或 TTL。
+
