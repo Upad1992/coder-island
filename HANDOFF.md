@@ -205,13 +205,17 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 中英切换、设置页开关的界面也押后。设计参数见 `docs/design-spec.md`（仅供将来参考，不是待办），
 中文文案备选见 `docs/copy-zh.md`，参考仓库的探索走 `docs/adr/0005` 附录 A 的自包含提示词。
 
+**验收默认用 CodeBuddy**（2026-10-22，`docs/adr/0007`）：同一场景两边都能造时先跑 CodeBuddy
+（它带 `tool_use_id`、不用改配置就弹框）；只有 Claude 独有的分支（nil id、可作答提问卡、
+原生对话框并存、`permission_suggestions` 的 Claude 形状）才切过去，并在验收记录里写明原因。
+
 | # | 任务 | 状态 | 关键点 |
 |---|---|---|---|
 | 1 | **CodeBuddy 提问卡改用 `PreToolUse` 作来源** | ✅ 2026-10-22 | 已改为 `event-cb` + `QuestionFields`；合成事件验证过建卡与按 `tool_use_id` 精确撤卡，**真实链路待下一次 CodeBuddy 提问时确认** |
 | 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ✅ 2026-10-22 | 走「整卡一个动作」：只读卡选项无序号、无 hover、整卡点=跳回终端；截图已验 |
 | 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ✅ 2026-10-22 | tooltip 按平台分叉：Claude 说「只是隐藏，终端那份还开着」，CodeBuddy 说「关掉后终端才弹」 |
 | 4 | SRS 6.3：作废时的轻量反馈 | ✅ 2026-10-22 | `retiringRequestIds` + 0.45s：变暗 + 右上「Closed」角标后移除；截图只抓到变暗那一帧，角标与它同一个 modifier |
-| 5 | 真实双调用并发验收 | ⬜ 需切权限模式 | 本机 `permissions.defaultMode=auto`，长命令被放行，造不出「一个被门挡、另一个在跑」 |
+| 5 | 真实双调用并发验收 | ⬜ 需真机跑 | 做法已定：**在 CodeBuddy 里跑**（`touch` 会弹卡，`git status` 在白名单里会跑完）。Claude 侧要靠 `permissions.ask` 的 `curl` 规则，且只能验 nil-id 那半条 |
 | 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
 | 7 | 阶段 7：CodeArts CLI 调研 | ✅ 2026-10-22 | 结论：opencode 分支，插件钩子里有 `permission.ask`（可作答）；代价是往插件目录放 JS，且仍缺两项探针。见 `docs/codearts-investigation.md` |
 | 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | `Answer id=… decision=…`；待用户点一次卡片确认该行出现 |
