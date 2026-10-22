@@ -9,7 +9,8 @@
 // Hard rule (AGENTS.md §7.1 item 20): nothing here may await indefinitely.
 // `permission.ask` is awaited serially by the kernel, so a hung handler wedges
 // the whole tool call, and the plugin has no built-in timeout the way a hook
-// script does. Every await below is bounded by SOCKET_TIMEOUT_MS.
+// script does. Every send is bounded by SEND_ATTEMPTS × SOCKET_TIMEOUT_MS plus
+// the retry delays (3 × 5s + 0.8s ≈ 15.8s at worst).
 
 import { connect } from "node:net"
 import { homedir } from "node:os"
@@ -45,32 +46,74 @@ function extractSessionId(properties: any): string | null {
   return null
 }
 
-// Wire format is "<ACTION>[ <pid>]\n<JSON payload>" followed by a half-close:
-// the server only dispatches a connection once it has seen EOF.
-function send(action: string, payload: Record<string, unknown>): Promise<boolean> {
+// Wire format is "<ACTION> <pid>\n<JSON payload>" followed by a half-close:
+// the server only dispatches a connection once it has seen EOF. It answers
+// every action with a JSON body *after* the request reached its handler, so a
+// reply — not `close` — is what proves delivery.
+const SEND_ATTEMPTS = 3
+const RETRY_DELAY_MS = [200, 600]
+
+function send(
+  action: string,
+  payload: Record<string, unknown>,
+  attempt = 0
+): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false
-    const finish = (ok: boolean, detail = "") => {
+    let acknowledged = false
+    let socket: ReturnType<typeof connect> | null = null
+
+    const settle = (ok: boolean, detail: string) => {
       if (settled) return
       settled = true
-      diag(`send ${action} -> ${ok ? "ok" : "fail"} ${detail}`)
+      try {
+        socket?.destroy()
+      } catch {
+        // Already gone.
+      }
+      if (!ok && attempt + 1 < SEND_ATTEMPTS) {
+        const delay = RETRY_DELAY_MS[attempt] ?? 600
+        diag(`send ${action} retry ${attempt + 1} in ${delay}ms ${detail.trim()}`)
+        setTimeout(() => {
+          void send(action, payload, attempt + 1).then(resolve)
+        }, delay)
+        return
+      }
+      diag(`send ${action} -> ${ok ? "ok" : "fail"} attempt=${attempt} ${detail}`)
       resolve(ok)
     }
+
     try {
-      const socket = connect(SOCKET_PATH)
+      // `allowHalfOpen` is mandatory, not a nicety. The server dispatches only
+      // after it has seen EOF, so we must half-close to be served at all — and
+      // with Node's default (`allowHalfOpen: false`) closing the writable side
+      // tears down the readable one too, so the server's reply lands on a dead
+      // socket (measured 2026-10-22: client got EPIPE, server logged
+      // `send-failed … errno=32 sent=0/2`). With it set, the reply arrives.
+      socket = connect({ path: SOCKET_PATH, allowHalfOpen: true })
       socket.setTimeout(SOCKET_TIMEOUT_MS)
       socket.on("connect", () => {
         const line = `${action} ${process.pid}`
-        socket.write(line + "\n" + JSON.stringify(payload), () => socket.end())
+        socket!.write(line + "\n" + JSON.stringify(payload), () => socket!.end())
       })
-      socket.on("timeout", () => {
-        socket.destroy()
-        finish(false, "timeout")
+      // The server answers only after the request reached its handler, so a
+      // reply is the strongest signal available — it just is not available
+      // reliably in this runtime. Record it when it shows up; the log line
+      // then says `acked` (delivered) or `written` (sent, unconfirmed).
+      socket.on("data", () => {
+        acknowledged = true
       })
-      socket.on("error", (e: any) => finish(false, `${e?.code ?? ""} ${e?.message ?? ""}`))
-      socket.on("close", () => finish(true))
+      socket.on("timeout", () => settle(false, "timeout"))
+      socket.on("error", (e: any) => settle(false, `${e?.code ?? ""} ${e?.message ?? ""}`))
+      // A clean close proves the request was written, not that the app
+      // processed it: this runtime usually cannot see the reply to a
+      // half-closed socket (measured 2026-10-22 — 2/10 here, 10/10 from a
+      // Python client against the same server, so the server side is fine).
+      // Record which of the two happened, but never retry merely because the
+      // ack is missing: that would triple traffic on a working channel.
+      socket.on("close", () => settle(true, acknowledged ? "acked" : "written"))
     } catch (e: any) {
-      finish(false, `throw ${e?.message ?? ""}`)
+      settle(false, `throw ${e?.message ?? ""}`)
     }
   })
 }
