@@ -641,6 +641,52 @@ class HookInstaller {
         } ?? false
     }
 
+    // MARK: - CodeArts plugin
+
+    /// CodeArts loads external plugins from this directory at startup, so any
+    /// change here needs a CodeArts restart to take effect.
+    static let codeArtsPluginPath: String =
+        NSString(string: "~/.codeartsdoer/plugins/coder-island.ts").expandingTildeInPath
+
+    enum CodeArtsPluginState {
+        case missing
+        case current
+        case outdated
+    }
+
+    /// The copy shipped in the bundle is the source of truth for "installed".
+    /// Comparing bytes catches the hand-copied installs this project lived with
+    /// before the button existed — they look installed but run old code.
+    private static var bundledCodeArtsPlugin: Data? {
+        guard let url = Bundle.main.url(forResource: "coder-island", withExtension: "ts") else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    var codeArtsPluginState: CodeArtsPluginState {
+        guard let bundled = Self.bundledCodeArtsPlugin else { return .missing }
+        guard let installed = try? Data(contentsOf: URL(fileURLWithPath: Self.codeArtsPluginPath)) else {
+            return .missing
+        }
+        return installed == bundled ? .current : .outdated
+    }
+
+    /// Writes only this one file. Everything else in the plugin directory
+    /// belongs to other plugins and is never touched.
+    @discardableResult
+    func installCodeArtsPlugin() -> Bool {
+        guard let bundled = Self.bundledCodeArtsPlugin else { return false }
+        let url = URL(fileURLWithPath: Self.codeArtsPluginPath)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        return (try? bundled.write(to: url, options: .atomic)) != nil
+    }
+
+    func uninstallCodeArtsPlugin() {
+        try? FileManager.default.removeItem(atPath: Self.codeArtsPluginPath)
+    }
+
     private func chmod(_ path: String, _ mode: mode_t) {
         Foundation.chmod(path, mode)
     }

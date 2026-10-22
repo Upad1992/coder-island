@@ -11,6 +11,20 @@ struct SettingsView: View {
     @AppStorage("soundTaskDoneEnabled") private var soundTaskDoneEnabled = true
     @AppStorage("soundAppStartedEnabled") private var soundAppStartedEnabled = true
     @AppStorage("askHooksEnabled") private var askHooksEnabled = false
+    /// Derived from the filesystem, not stored: a hand-copied plugin must not
+    /// read as "installed and current" until the bytes actually match.
+    @State private var codeArtsPluginState: HookInstaller.CodeArtsPluginState =
+        HookInstaller.shared.codeArtsPluginState
+
+    /// "outdated" is its own state on purpose: a plugin copied in by hand looks
+    /// installed but runs old code, which is indistinguishable from a bug.
+    private var codeArtsPluginStateLabel: String {
+        switch codeArtsPluginState {
+        case .missing: return "not installed"
+        case .current: return "installed"
+        case .outdated: return "outdated"
+        }
+    }
     @AppStorage(HookServer.pendingRequestTTLDefaultsKey)
     private var pendingRequestTTL: Double = HookServer.defaultPendingRequestTTL
     @AppStorage("launchAtLogin") private var launchAtLogin = false
@@ -261,6 +275,32 @@ struct SettingsView: View {
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundColor(.white.opacity(0.6))
                         .frame(width: 40, alignment: .trailing)
+                }
+            }
+            rowDivider
+            settingsRow(
+                title: "CodeArts plugin",
+                subtitle: "Writes coder-island.ts into ~/.codeartsdoer/plugins. CodeArts loads plugins at startup, so restart it afterwards."
+            ) {
+                HStack(spacing: 10) {
+                    Text(codeArtsPluginStateLabel)
+                        .font(.system(size: 11, weight: .medium).monospaced())
+                        .foregroundColor(codeArtsPluginState == .current
+                                         ? Color.green.opacity(0.8)
+                                         : Color.orange.opacity(0.85))
+                    Button(codeArtsPluginState == .current ? "Uninstall" : "Install") {
+                        if codeArtsPluginState == .current {
+                            HookInstaller.shared.uninstallCodeArtsPlugin()
+                        } else {
+                            HookInstaller.shared.installCodeArtsPlugin()
+                        }
+                        codeArtsPluginState = HookInstaller.shared.codeArtsPluginState
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .onAppear {
+                    codeArtsPluginState = HookInstaller.shared.codeArtsPluginState
                 }
             }
         }
