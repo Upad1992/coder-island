@@ -138,39 +138,85 @@ app 在跑的时候**不要**跑 `--run-parser-tests`。
 
 ---
 
-## 7. 新会话提示词
+## 7. 新会话提示词（已包含所有需要提前提醒的坑，可直接粘贴开新会话）
 
 ```
-新会话任务：继续 P3 —— CodeArts 接入。目标是把「刘海里出现 CodeArts 这一行」稳定下来，然后做阻塞式就地批准。
+新会话任务：继续 P3 —— CodeArts 接入。
+当务之急是查清 Coder Island 为什么反复干净退出；它稳定之后，再把「刘海里出现 CodeArts 这一行」
+稳住，最后做阻塞式就地批准。
 
-开工前读这三个（AGENTS.md 会自动注入，不用读）：
-  1. HANDOFF.md —— 整篇都要读，§2 是当前位置，§3 是下一步，§5 是日志速查
-  2. docs/adr/0008-codearts-blocking-approval.md —— 就地批准为什么只能走阻塞式
-  3. docs/codearts-investigation.md —— CodeArts 唯一考古入口，别重复挖（§7 有 GUI 待办清单）
-另外 docs/known-gaps.md 扫一眼，别把已知缺口当 bug 重报。
+开工前读这四个（AGENTS.md 会自动注入，不用读它）：
+  1. HANDOFF.md —— 整篇都要读。§1 提交历史、§2 当前位置与三个未解决问题、
+     §3 下一步与排查顺序、§5 日志速查、§7 就是本提示词
+  2. docs/adr/0008-codearts-blocking-approval.md —— 就地批准为什么只能走阻塞式、代价是什么
+  3. docs/codearts-investigation.md —— CodeArts 唯一考古入口，二进制很大别重复挖
+     （§0 是被推翻的旧结论，§4 是插件契约，§7 是 GUI 待办的「已查过」清单）
+  4. docs/known-gaps.md —— 扫一眼，别把已知缺口当 bug 重报
 
-当前状态：插件能加载、会话行能出现（用户亲眼看到过），但还不稳。三个未解决问题按重要性排：
-  A. Coder Island 反复退出 —— 我用 open -a 启动的实例活不过 6 分钟，用户自己启动的活过 5.5 小时。
-     系统日志有 AutomaticTermination 线索，但这个推论未证实。
-  B. 会话行会掉 —— 插件的定时器跟 agent 主循环抢时间，实测两次心跳相隔 170 秒。
-     TTL 已放宽到 300 秒，但没验稳。
-  C. 权限卡没做 —— ADR 0008 已定阻塞式路线。
+当前状态：插件能加载、会话行能出现（用户亲眼看到过一次「成功触发了」），但整套还不稳。
+三个未解决问题按重要性排：
 
-第一步（最重要，先做完这个再碰别的）：查清 Coder Island 为什么每 5 分钟干净退出一次。
-已证伪「启动方式」这条解释（用户自己启动的也一样死）；已知是干净退出（ENOENT，socket 被 unlink，
-不是崩溃，无崩溃报告）；已排除 NSSupportsAutomaticTermination；全仓唯一退出路径是
-AppDelegate.swift:174-189 的 quitApp() 弹窗。详细线索与排查顺序见 HANDOFF §2 第 1 条与 §3。
+  A. Coder Island 反复退出（阻塞项）。约每 5 分钟一次，干净退出。
+     已确认：socket 文件被 unlink（心跳报 ENOENT 而不是 ECONNREFUSED），说明走了
+     HookServer.stop()；没有崩溃报告，所以不是崩。
+     已证伪：「我用 open -a 启动才会被系统回收」——用户自己启动的实例一样只活约 5 分钟。
+     已排除：Info.plist 里没有 NSSupportsAutomaticTermination（但系统日志出现过 TAL 那行，矛盾待查）。
+     唯一退出路径：AppDelegate.swift:174-189 的 quitApp()（一个 NSAlert，点第一个按钮才 terminate）。
+     待验证假设：quitApp() 里 NSApp.activate(ignoringOtherApps:) 紧跟 alert.runModal()，
+     弹窗若在用户于 CodeArts TUI 打字时抢到焦点，按键可能落到默认按钮上。只是推测，未被证实。
 
-在 app 能稳定跑之前，不要动插件、不要动权限卡——app 活不过 5 分钟，什么都验不了。
+  B. 会话行进得慢、会掉。插件的定时器跟 agent 主循环抢时间，心跳间隔从 10 秒被拉长到
+     120~170 秒（对上用户观察到的「对话完停一两分钟才进插件」）。TTL 已从 35 秒放宽到 300 秒、
+     上报改成事件驱动 + 心跳双保险，但没验稳。注意 CodeArts 弹权限框时内核是阻塞的，定时器同样不跑。
 
-约束（都是踩过的坑）：
-  - 不要 kill 任何进程，除非用 ps -o pid,ppid,lstart 核对过归属（AGENTS §7.1 第 18 条）
-  - 插件里任何 await 都必须包 Promise.race 超时（AGENTS §7.1 第 20 条）——
-    scripts/probe-codearts.sh 里就留着一个会卡死 CodeArts 的反例，别照抄
-  - 不要动 ~/.codeartsdoer/plugin/ 之外的东西；插件只新增文件，不覆盖
+  C. 权限卡没做。ADR 0008 已定阻塞式路线。好消息是阻塞式不需要那个坏掉的 client API，
+     只需要 socket 往返——而往返已经被证明是通的。
+
+第一步（最重要，先做完这个再碰别的）：查清 app 为什么干净退出。排查顺序：
+  1. 确认退出时有没有弹过 quitApp() 那个 NSAlert：翻 ~/Library/Logs/CoderIsland/ 与
+     log show --predicate 'process == "Coder Island"'
+  2. 排除 Automatic Termination：在 AppDelegate 里加
+     ProcessInfo.processInfo.disableAutomaticTermination(...)。无论是不是它，
+     一个常驻通知服务本来就该关掉这个
+  3. 前两条都不是就在 applicationWillTerminate 里写一行 trace，下次重启即读到原因
+
+在 app 能稳定跑之前，不要动插件、不要动权限卡 —— 它活不过 5 分钟，什么都验不了。
+
+第二步（app 稳了之后）：确认 CodeArts 会话行能持续留存超过 5 分钟。
+第三步：阻塞式就地批准 —— 插件加 permission.ask，发 permission-ca，阻塞读响应，
+把 decision.behavior 映射成 output.status = allow / deny；App 侧照 permission-cb 抄一遍，
+PermissionOrigin 加 .codeArts，carriesDecision 白名单加上，capabilities 开 .approve。
+第四步：设置页的「安装 / 卸载 CodeArts 插件」按钮（现在是我手工 cp 的，没有安装器也没有卸载入口）。
+
+约束与红线（都是踩过的坑，别再踩）：
+
+本任务特有：
+  - 插件里任何 await 都必须包 Promise.race 超时（AGENTS §7.1 第 20 条）。
+    scripts/probe-codearts.sh 里就留着一个会卡死 CodeArts 的裸 await 反例，那个脚本刻意没提交，别照抄
+  - 不要用 -p 或嵌套 TUI 去驱动 codearts；需要人跑会话就交给我，你只负责准备脚本
+  - 不要动 ~/.codeartsdoer/plugins/ 之外的东西；插件只新增文件，不覆盖；卸载走自带的 uninstall
   - 永不在探针里做自动放行（红线 4）；验证写回只用 reject
-  - 一步一确认：先复述任务与假设，等我确认再动手
+  - 排查期间不要用 open -a 启动 app，也不要 kill 它，交给我自己启动
+  - status-trace.log 里搜 codearts 有大量假阳性（我这个 CodeBuddy 会话的副标题含这个字样），
+    必须按 agent=codearts 搜
+
+项目通用（AGENTS.md 里有，但这次特别容易犯的）：
+  - 不要 kill 任何进程，除非先用 ps -o pid,ppid,lstart 核对过归属（§7.1 第 18 条）
+  - app 正在运行时不要跑 --run-parser-tests（§7.1 第 1 条）
+  - xcodebuild 输出重定向到文件再 grep BUILD SUCCEEDED，别用 | tail 的退出码判断（§7.1 第 2 条）
+  - debugLog 走 os_log 不落文件，需要持久化就显式写文件（§7.1 第 3 条）
+  - 合成输入 / 合成点击不可用，刘海面板对 AX 读取和程序化输入都是不可见的（§7.1 第 4、21 条），
+    交互验收只能靠人
+  - 不动窗口层 NotchWindow.swift，不升 Swift 语言模式，不引第三方依赖，不引入 XCTest，
+    不新建 .swift 文件（工程文件是手维护的）
+  - 改用户级配置前先备份到 /tmp/codebuddy-backups/<时间戳>/
+  - 可以自己提交，但绝不 push、不打 tag、不 merge
+  - 一步一确认：先复述任务与你的假设，列出要改的文件，等我明确确认再动手
   - 造测试请求时 holder 必须挂后台任务，否则卡会被 peer-gone 立刻撤掉
 
-产出：稳定的 CodeArts 会话行 → 阻塞式权限卡 → 设置页安装/卸载按钮。
+产出与验收：
+  1. app 连续运行 10 分钟以上不退出的证据（日志时间戳）
+  2. CodeArts 会话行持续留存超过 5 分钟的截图 + 日志
+  3. 阻塞式权限卡：点允许则工具调用放行、点拒绝则被拒；app 不响应时超时退回 TUI 自己弹窗
+  4. 设置页安装 / 卸载按钮可用，卸载后 ~/.codeartsdoer/plugins/ 下无残留
 ```
