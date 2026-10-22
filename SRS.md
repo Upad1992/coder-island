@@ -624,12 +624,34 @@ terminal instead"）在 Claude 上是错的。动作对照见 `docs/card-actions
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 7.1 | 调研 CodeArts CLI 的 hook/通知机制 | — | 调研报告 |
-| 7.2 | 按需适配（弹卡 + 跳转） | — | 同 CodeBuddy |
+| 7.1 | ✅ 调研 CodeArts CLI 的 hook/通知机制 | — | 见 `docs/codearts-investigation.md`（§0 是被推翻的旧结论，§9 是实现后实测，§10 是四层验收） |
+| 7.2 | ✅ 弹卡 + 就地批准 + 跳转（走 `permission.ask` 阻塞式路线） | Plugin + HookServer.swift + AgentStatus.swift | 允许/拒绝、100 秒退回 TUI、iTerm2 跳回都已真机验收；代价与路线见 `docs/adr/0008` |
 | 7.3 | 评估卡片是否支持 Claude 的「Yes, and switch to auto mode」选项 | PermissionView.swift + HookServer.swift | 先确认 hook 能否回传权限模式变更；不能则明确记录为不支持 |
 | 7.4 | 让 Claude 的 hook 脚本上报父进程 pid（`$PPID` 即 agent 进程），会话身份改由 pid 绑定 | HookInstaller.swift + HookServer.swift + AgentManager.swift | 同目录多 agent 且其中一个执行 `/clear` 后，卡片仍能正确落到对应会话；不再依赖「取最新 jsonl」猜测 |
 
 ---
+
+7.3 待办的前提：7.3 / 7.4 是未排期项，**先做阶段 8、9**，不要因为编号顺序先去动它们。
+
+### 阶段 8：WorkBuddy 只读卡 + 跳回（P2，下一项）
+
+> 形态已定（2026-10-22）：卡片**只读**，不提供允许 / 拒绝；唯一的动作是点击把 WorkBuddy
+> 激活到前台。卡片能不能写成「在等你授权」，取决于 8.1 的调研结论；拿不到权限级信号就退回
+> 「这一轮结束了」，**文案不得冒充授权**（参照 `docs/adr/0004` 的取舍）。
+
+| # | 任务 | 涉及文件 | 验收标准 |
+|---|------|---------|---------|
+| 8.1 | 只读调研：WorkBuddy 有没有「等待授权」的可读信号。入口：`/Applications/WorkBuddy.app/Contents/Resources/app.asar`（Electron，可解）、`~/Library/Logs/WorkBuddy/`、`~/Library/Application Support/com.tencent.workbuddy.mac/` | `docs/workbuddy-dumate-investigation.md` | 每个结论标注 measured / documented / 无信号；明确写出「授权级」还是「只能到一轮结束」 |
+| 8.2 | 按结论接入：有信号→只读授权卡 + 点击激活；无信号→Trae 式完成卡（文案中性） | `AgentStatus.swift`（AgentType + capabilities）、`AgentManager.swift`（扫描）、卡片视图 | 真机：WorkBuddy 进入该状态时刘海出卡，点击激活到前台；状态结束后卡消失 |
+
+### 阶段 9：DuMate 只读卡 + 跳回（P2）
+
+> 与阶段 8 同一形态。DuMate 是百度千帆桌面端（Electron）。
+
+| # | 任务 | 涉及文件 | 验收标准 |
+|---|------|---------|---------|
+| 9.1 | 只读调研：同上，入口为 `/Applications/DuMate.app`（Electron）、`~/Library/Application Support/qianfan-desktop-app/` | 同 8.1 的文档，追加一节 | 同 8.1 |
+| 9.2 | 按结论接入 | 同 8.2 | 同 8.2 |
 
 ### 执行规则
 
