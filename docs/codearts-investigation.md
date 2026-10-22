@@ -373,4 +373,39 @@ dump 到的真实 payload（`edit` 一次，截断）：
 `NSWindow.didBecomeKeyNotification` 后，重开即显示 `outdated`，点 Install 后 hash 复原
 （`6fbb27bb…`）。
 
+---
+
+## 11. 降低卡量的配置建议（未应用）
+
+`codearts_cli.json` 是用户自己的环境，**本项目不改它**（AGENTS §9）。这里只留做法与实测边界，
+省得下一个人重试。
+
+Schema 从 `~/.codeartsdoer/installers/bin/codearts` 读出（不是按文档猜）：
+
+- `PermissionAction = "ask" | "allow" | "deny"`
+- `PermissionRule = PermissionAction | record(pattern → PermissionAction)`
+- 已知键：`read` / `edit` / `glob` / `grep` / `list` / `bash` / `task` / `external_directory` /
+  `todowrite` / `question` / `webfetch` / `websearch` / `codesearch` / `lsp` / `doom_loop` / `skill`，
+  其余键走 `catchall`
+
+**实测失效**：把 `"permission": {read:"allow", …}` 写在配置**顶层**，进程 21:07:21 启动
+（晚于写入 20:58），同一会话仍然出现 `tool=read` 的 `PermissionRequest`（13:10:45Z）。
+
+**未验**：同样的键放到 `agent.build.permission` 下。二进制里 fork 的合并是
+`let c = e.build?.permission ?? {}` 再 `{...c, …注入项}`，所以那里更可能生效，但没有实跑过。
+
+建议片段（是否应用由用户决定，应用后需重启 CodeArts）：
+
+```json
+"agent": {
+  "build": {
+    "permission": { "read": "allow", "glob": "allow", "grep": "allow", "list": "allow" }
+  }
+}
+```
+
+取舍：`external_directory_read` 放行等于允许读项目外任意路径，风险高于读项目内文件；
+`edit` / `bash` 建议保持 `ask`——它们正是需要人看一眼的两类。
+
+
 

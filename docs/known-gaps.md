@@ -31,8 +31,9 @@
 - **Warp / Ghostty / Terminal 的跳回没接**：这三家靠「往 tty 写 OSC 标题再由 AX 读」，
   TUI 会覆盖标题。iTerm2 走 AppleScript，2026-10-22 实测能跳到正确标签页。
 - **默认配置下几乎每个工具调用都出卡**：`codearts_cli.json` 没有 permission 规则时，
-  `read` / `glob` 这类读操作也会问（实测一轮任务连出 8 张卡）。卡量远大于 Claude，
-  是配 allow 规则还是留给用户自己调，尚未决定。
+  `read` / `glob` 这类读操作也会问（实测一轮任务连出 8 张卡）。卡量远大于 Claude。
+  **不改用户配置**，只把可行的规则片段与实测边界写在
+  `docs/codearts-investigation.md §11`，是否应用由用户自己决定。
 - **回合结束后的记忆写入仍会出卡**：CodeArts 在 `~/.codeartsdoer/memory/<会话目录>/`
   下写记忆文件，对工具层是项目目录外的 `write`，于是「任务已经做完」之后还会再要一次权限，
   容易被当成新任务。

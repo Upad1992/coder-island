@@ -260,6 +260,12 @@ session-local note.
   This project already truncated a `settings.json` once and lost every hook; the backup is
   what makes that recoverable. Code-side writes must go through
   `SettingsFileStore.writeValidatedJSON`, never a bare `Data.write`.
+- **Do not change another tool's own configuration.** Files the user maintains for a CLI
+  (`~/.codeartsdoer/codearts_cli.json` and the like) are off-limits even when a change would
+  demonstrably reduce noise. Write the recommendation and the measured evidence into `docs/`
+  and leave the edit to the user.
+  *Why*: that file describes the user's own environment, not this project's product; a change
+  there outlives the branch and is invisible in review.
 - **`AGENTS.md` is injected automatically** — do not tell the next session to "read AGENTS.md".
   Point at a section instead (`AGENTS.md §7.1 item 12`). Opening prompts only need to list
   what is *not* auto-loaded: `HANDOFF.md`, the relevant part of `SRS.md`, `docs/`.
