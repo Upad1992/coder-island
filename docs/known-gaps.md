@@ -28,8 +28,11 @@
 
 - **`TODO(codearts)` 共 7 处**：暂借 CodeBuddy 的像素角色并染蓝（列与行两处配色），
   等定稿配色后再换专用角色。与 Trae 同一个套路，不新增第三种占位机制。
-- **只读通知与跳回还没有接线**：`AgentType.codeArts` 已就位，但插件与 `event-ca` 动作
-  还没实现，所以现在装了插件也出不来卡。
+- **跳回没有验证过**：`scanCodeArtsSessions` 已经用 `detectTerminalForProcess(pid:)`，
+  `jumpToTerminal()` 只读 pid，iTerm2 按代码推应该能直接跳，但没有人实际验过。
+  Warp / Ghostty / Terminal 靠「往 tty 写 OSC 标题再由 AX 读」，TUI 会覆盖标题，本轮不接。
+- **阻塞式权限卡还没有做**：`permission-ca`、`PermissionOrigin.codeArts`、`capabilities.approve`
+  都未接线，CodeArts 的权限请求目前仍然只走它自己的 TUI 弹窗。路线与代价见 `docs/adr/0008`。
 
 ## 跨平台
 
