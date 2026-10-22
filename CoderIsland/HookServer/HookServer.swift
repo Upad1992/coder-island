@@ -1135,7 +1135,11 @@ struct PermissionRequest: Identifiable {
 
     /// Name shown on the card so a CodeBuddy prompt doesn't say "Claude".
     var agentDisplayName: String {
-        origin == .codebuddy ? "CodeBuddy" : "Claude"
+        switch origin {
+        case .claude: return "Claude"
+        case .codebuddy: return "CodeBuddy"
+        case .codeArts: return "CodeArts"
+        }
     }
 
     /// Whether "allow and don't ask again" can actually take effect.
