@@ -179,6 +179,18 @@ Do NOT test: UI views, AppleScript jump, window layer.
     truncated tabs with a hard right edge, and a two-finger horizontal swipe scrolls them
     normally.
 
+22. **An observation made after a fix cannot refute the hypothesis that fix addressed**
+    (paid for on 2026-10-22, twice in one day). Once the one-shot SIGPIPE handler was
+    installed, a run showed 17 `EPIPE` replies with the process still alive, and that was
+    read as "the reply path is exonerated". It was not: the handler had already fired at
+    the top of that very run (`SIGPIPE caught` is in the same file, a few dozen lines up)
+    and switched the disposition to `SIG_IGN`, so every later `EPIPE` was **post-fix
+    data**. In a log, "the fix is working" and "the hypothesis was wrong" look identical.
+    *Rule*: before drawing a negative conclusion from a log, search that same log for the
+    trace the change under test leaves behind. If it is there, the observation is
+    confounded, not contradictory. Same failure shape as reading `ENOENT` as `unlink`
+    without checking whether the file still existed.
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
