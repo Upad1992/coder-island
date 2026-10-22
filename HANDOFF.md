@@ -15,30 +15,35 @@
 - **任务队列已清空**（本轮完成 #1–#8，其中 #5/#6 判定「不可构造」后关闭）
 - 从未 push；工作区干净（除 `.claude/settings.local.json`，工具自动写的）
 
-## 2. 下一步：P3 —— CodeArts 适配，先跑探针
+## 2. 当前位置：P3 —— CodeArts 探针**已跑完**，结论已定
 
-调研已完成，结论写在 **`docs/codearts-investigation.md`**（先读它，再动手）。一句话摘要：
-CodeArts 是 **opencode 的厂商分支**，`codearts --help` 里有 `--pure run without external plugins`，
-二进制里保留了 opencode 的插件加载器（`glob("{plugin,plugins}/*.{ts,js}")`）与钩子
-（`permission.ask`、`session.idle`、`tool.execute.before/after`），所以**就地批准在原理上可达**。
+**探针已从 `~/.codeartsdoer/plugins/` 全部卸掉**，该目录恢复为空（和开工前一致）。
+结论在 `docs/codearts-investigation.md §5`，一句话：**只读通知 + 跳回 CLI 可做；就地批准只剩阻塞式一条路。**
 
-**还没验证的三件事，必须先用探针定案，再设计**：
+三条验收全部拿到硬证据（【实测】）：
 
-1. 插件目录到底是 `~/.config/opencode/plugin/` 还是项目级 `<repo>/.opencode/plugin/`
-2. `permission.ask` 的 input/output 精确形状（本分支的回复词表是 `once | always | reject`，
-   与上游 opencode 的 `allow | deny | ask` 是否同一层尚未对上）
-3. 提问是否真的只有事件（`question.asked`）而没有钩子 —— 决定提问卡能否作答
+- **目录**：`~/.codeartsdoer/plugins/`（复数）生效，是 CLI 内核，不是 GUI
+- **`permission.ask`**：input 为 `permission/patterns/always/metadata/sessionID/tool/ruleset`，
+  **没有 `id`**；output 默认 `{status:"ask"}`
+- **提问**：只有 `question.asked` / `question.replied` 事件，中间**没有** `permission.ask` 钩子
 
-**探针做法**（`docs/codearts-investigation.md §5` 有完整脚本）：写一个只写日志、不干活的插件放进
-候选目录，然后在**临时目录**里让 `codearts` 跑一次极短会话并触发一次需要批准的操作，看
-`/tmp/codearts-plugin-probe.log`。出现 `loaded` = 目录猜对；出现 `permission.ask {...}` = 钩子可用。
+写回那条**验成阴性**：插件 ctx 里的 client 没有 `permission` 也没有 `question` 命名空间，
+原型上唯一的回复方法 `postSessionIdPermissionsPermissionId` **在 TUI 模式下永久挂住**
+（既不 resolve 也不 reject）。所以它退化成阻塞式：在 `permission.ask` 里 await 卡片再改
+`output.status`，代价是**卡片上只能有「允许 / 拒绝」，没有「始终允许」**。
 
-⚠️ 这步需要**用户开一次真实会话**（我无法可靠驱动交互式 TUI，且 AGENTS §7.1 第 17/18 条有两次教训）。
-所以本轮的第一步不是写代码，是**把探针准备好并交派给用户**，拿到日志后再决定做不做。
+⚠️ 副作用教训已写进 `AGENTS.md §7.1` 第 20 条：**插件里任何 `await` 都必须包 `Promise.race` 超时**，
+尤其在加载阶段——那次插件直接把 CodeArts 卡到起不来。
 
-**探针通过后的实施顺序**（SRS 阶段 7，P2 优先级）：`AgentType.codeArts` + 只读通知
-（`session.idle` 一轮结束）→ 跳回 → 再评估就地批准。理由：先做的部分不碰权限路径，
-插件崩了也只影响通知。**如果探针证明插件加载不了，P3 直接结案为「不可行」，不要硬做。**
+**下一步（等你定）**：实现 `AgentType.codeArts` + 只读通知（`session.idle`）+ 跳回 CLI。
+阻塞式就地批准留到后面，且必须先有一套「卡片超时自动放行 TUI」的兜底。
+
+**探针脚本仍留在仓库**：`scripts/probe-codearts.sh`（`install` / `report` / `uninstall` / `status`）。
+⚠️ **下次再用之前，先读 `AGENTS.md §7.1` 第 20 条**：它在加载阶段 `await` 会直接卡死 CodeArts 启动，
+再跑之前必须给每个 `await` 包上超时。导出形式分 `default`（二进制实测认这个）与 `named`（兜底）。
+
+**GUI 列为待办**（2026-10-22 你定的：GUI 现在不好用，优先级靠后）。调研文档 §7 已经把
+「已查过、别重查」的清单落盘，将来扩展到 GUI 时先读它，不要重复探测。
 
 ## 3. 构建与验收回路
 

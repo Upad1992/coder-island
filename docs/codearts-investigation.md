@@ -1,12 +1,26 @@
-# CodeArts Agent 接入调研（2026-10-22）
+# CodeArts Agent 接入调研
 
-结论先行：**CodeArts 不是「只能通知」的平台**。它是一个 opencode 的厂商分支，保留了 opencode 的
-插件系统，`permission.ask` 钩子就在二进制里。所以「弹卡 + 就地作答」在原理上可达，代价是**我们要
-往它的插件目录放一个 JS 文件**，而不是写 settings.json。这条路径比 CodeBuddy 更重，但比 Trae 更轻
-（Trae 只能轮询 git tag）。
+> 状态：**静态取证已完成（2026-10-22）**；实跑验证待探针（`scripts/probe-codearts.sh`）执行后补齐。
+> 本文件是 CodeArts 的**唯一考古入口**。二进制很大，挖一次很贵，拓展到 GUI 之前先读一遍，别重复挖。
 
-证据标注：**【实测】** = 这台机器上读到的产物 / 二进制 / 运行输出；**【推断】** = 由实测结构推出、
-尚未跑通；**【文档】** = 厂商文档或上游说明（本次没有可用的官方文档，全部结论都不属于这一类）。
+证据标注：**【实测】** = 这台机器上从产物 / 二进制 / 配置文件实际读到，给出文件内字节偏移；
+**【推断】** = 由实测结构推出、尚未跑通；**【文档】** = 厂商或上游说明。
+
+结论先行：CodeArts 是 **opencode 的厂商分支**，插件系统完整可用，`permission.ask` 钩子就在二进制里且是活的，
+所以「弹卡 + 就地作答」在原理上可达。代价是**我们要往它的插件目录放一个 `.ts` 文件**，
+而不是改 settings.json —— 这比 CodeBuddy 重，比 Trae 轻（Trae 只能轮询 git tag）。
+
+---
+
+## 0. 修正记录（先读，别被旧结论带偏）
+
+本文件前一版有三条结论已被本轮取证推翻：
+
+| 旧结论 | 现状 |
+|---|---|
+| 插件目录是 `~/.config/opencode/plugin/` 或 `<repo>/.opencode/plugin/` | **错。** 扫描根是**配置根目录**；`SCENARIO=codeartsdoer` 下 = `~/.codeartsdoer`。`~/.config/opencode/` 是 upstream opencode 的路径，对 CodeArts 是**死路径** |
+| `once\|always\|reject` 与插件钩子的 `output.status` 是同一层 | **错，不同层。** `output.status ∈ {ask, allow, deny}`；`once\|always\|reject` 是**用户回复弹窗**的词表（`Permission.Reply`） |
+| 提问「大概率只能只读」 | **存疑。** 确实没有 question 钩子，但插件拿得到 `client`，可走 `client.question.reply`（【推断】） |
 
 ---
 
@@ -14,140 +28,264 @@
 
 | 项 | 值 |
 |---|---|
-| GUI | `/Applications/CodeArts Agent.app`，bundle id `com.huawei.codearts.agent`，26.10.0，765 MB |
-| GUI 底座 | VS Code 分支（`~/.codeartsdoer/CodeArts_Agent/Vscode_26_10_0-…`，扩展目录 `~/.codearts-doer-for-coding/extensions`） |
-| URL scheme | `codearts-agent`（Info.plist `CFBundleURLTypes`） |
-| CLI | `~/.codeartsdoer/installers/bin/codearts`，115 MB，Mach-O arm64，**bun 打包的 opencode 分支** |
-| CLI 配置 | `OPENCODE_CONFIG=~/.codeartsdoer/codearts_cli.json`，内容只有 `{"$schema":"https://opencode.ai/config.json","lsp":false}` |
-| 数据目录 | `KERNEL_DATA_DIR=~/.codeartsdoer/cli-data`（`storage/`、`log/`、`checkpoint/`…） |
-| 项目级目录 | `<repo>/.codeartsdoer/`（agents、rule、skills、mcp、experience-reuse）——**没有转录** |
-| 分支自有配置 | `~/.config/opencode/hm.jsonc` 与 `<repo>/.opencode/hm.jsonc`，字段含 `disabled_hooks` / `disabled_tools` / `disabled_agents` |
+| GUI | `/Applications/CodeArts Agent.app`，bundle id `com.huawei.codearts.agent`，**26.10.0** |
+| GUI 底座 | VS Code 分支（`~/.codeartsdoer/CodeArts_Agent/Vscode_26_10_0-…`） |
+| CLI | `~/.codeartsdoer/installers/bin/codearts`，120,511,586 B，Mach-O arm64，bun 打包的 opencode 分支，**版本 26.9.26** |
+| CLI 配置目录 | `~/.codeartsdoer`（wrapper 里 `export KERNEL_CONFIG_DIR="$HOME/.codeartsdoer"`、`SCENARIO=codeartsdoer`） |
+| CLI 数据目录 | `~/.codeartsdoer/cli-data` |
+| **GUI 数据目录** | **`~/.codeartsdoer/codearts-data`**（与 CLI 分开） |
+| 依赖声明 | `~/.codeartsdoer/package.json` → `@opencode-ai/plugin@1.0.0-1159287104046016` |
 
-`codearts --help`（【实测】）暴露的命令值得记：`serve`（无头 server）、`attach <url>`、
-`run [message]`、`session`、`export [sessionID]`、`debug`，以及一个关键开关：
+**CLI 与 GUI 是两个不同的内核二进制**（【实测】）：GUI 由内置扩展
+`extensions/huaweicloud.codearts-snap/out/extension.js` 把 `agentkernelServer-<arch>` 复制成
+`~/.codeartsdoer/CodeArts_Agent/AgentKernel_Vscode_26_10_0_1_0_0-1159287104046016`，
+`spawn(..., ["--port=N", "serve"])` 拉起，sha256 与 CLI 的 `codearts` 不同。
+但**两个二进制里都能找到逐字对应的插件 glob 与 `permission.ask` 调用点**。
 
-```
---pure    run without external plugins
-```
+`codearts --help` 里有一个关键开关：`--pure    run without external plugins`
+——它的存在等于承认「默认会加载外部插件」。插件是官方支持的扩展点，不是我们硬塞进去的。
 
-`--pure` 的存在等于承认「默认会加载外部插件」。这是本次调研最重要的一条：**插件是官方支持的扩展点，
-不是我们硬塞进去的**。
+### 权限策略：CLI 与 GUI 不一致（【实测】）
+
+`storage/permission/global.json`：
+
+| permission | CLI | GUI |
+|---|---|---|
+| edit | **ask** | **allow** |
+| write | **ask** | **allow** |
+| webfetch | **ask** | **allow** |
+| browser / external_directory_write / dotfile | ask | ask |
+| websearch / external_directory_read | allow | allow |
+
+⇒ **权限卡只有 CLI 造得出来**。GUI 的 edit/write/webfetch 全放行，本轮不做就地批准的验收对象。
+（`bash_mode: "sandbox"`，`sandbox/config.json = {"network_policy":"deny_all"}`，两侧同。）
+
+### 目录与配置的现状（【实测】）
+
+- `~/.codeartsdoer/plugins/` —— **存在且为空**，就是 CLI 与 GUI 都会扫的目录
+- `~/.config/opencode/plugins/rtk.ts` —— 存在，但那是 upstream opencode 的路径，**对 CodeArts 是死文件**
+- `~/.config/opencode/hm.jsonc` 与 `<repo>/.opencode/hm.jsonc` —— **文件不存在**，但读取机制是真实的
+  （`disabled_hooks` / `disabled_tools` / `disabled_agents` / `agents`）。它只开关华为自家 hook 与 agent，
+  **不能用来挂第三方插件**，与本任务无关。
+
+---
 
 ## 2. 三个可能的接入面
 
 ### 2.1 插件钩子（推荐）
 
-二进制里保留了 opencode 的插件加载器（【实测】，minified JS）：
+二进制里保留了 opencode 的插件加载器（【实测】，偏移 84708091）：
 
 ```js
-for (let f of await glob.scan("{plugin,plugins}/*.{ts,js}", {cwd, absolute:true, dot:true, symlink:true}))
-    list.push(pathToFileURL(f).href)
+async function B($1){let L1=[];for(let z1 of await X9.scan("{plugin,plugins}/*.{ts,js}",
+  {cwd:$1,absolute:!0,dot:!0,symlink:!0}))L1.push(bA(z1).href);return L1}
 ```
 
-同时 `pluginSpecifier` / `pluginOptions` 支持配置里写 `plugin: ["pkg"]` 或 `["pkg", {...}]`。
+调用点在配置加载循环里（偏移 84736666），对**每个配置目录**都跑一次，结果经 `J8(e1,d4)` 进 `plugin_origins`，
+再由 Plugin 服务 `loadExternal` 加载（`OPENCODE_PURE` 会跳过它们，79604283）。
 
-钩子触发名（【实测】，字符串表逐条命中）：
+事件流（【实测】）：`permission.asked` / `permission.replied` / `question.asked` / `question.replied` /
+`question.rejected` / `session.status` / `session.idle` / `session.error`。
 
-| 钩子 | 用途 |
-|---|---|
-| `permission.ask` | 权限请求询问我们 → 可改 `output.status` |
-| `tool.execute.before` / `after` | 工具调用前后；提问类工具也走这里 |
-| `session.idle` | 一轮结束 |
-| `chat.message` / `chat.params` | 消息级 |
+### 2.2 无头 server + SSE（不建议）
 
-事件流（【实测】，TUI 与 wire 两层都出现）：`permission.asked` / `permission.replied` /
-`question.asked` / `question.replied` / `question.rejected` / `session.status`（`busy`/`idle`）/
-`session.error`。权限回复的取值是 `once | always | reject`。
-
-**这意味着**：`permission.ask` 与 Claude Code 的 `PermissionRequest` 语义等价——我们可以阻塞，
-把卡片交给用户，再把 `once`/`always`/`reject` 回填。**就地作答在这一层是可行的（【推断】，
-钩子存在但本机未跑通一次真实会话）。**
-
-### 2.2 无头 server + SSE
-
-`codearts serve` + `codearts attach <url>`（【实测】帮助文本）说明内核能当独立 server 跑。二进制里
-还能看到 IDE ↔ 内核的 wire 契约（【实测】）：
-
-```
-invoke 方法: chat / create_session / close_session / permission_reply / abort_session / question_reply / status_query
-消息:       register / register_ok / heartbeat / tool_event / tool_done / session_status
-```
-
-这条路能做「订阅事件 + 回复权限」，但它**是 GUI 正在用的那条通道**（【推断】：GUI 是 VS Code 分支，
-扩展通过它驱动内核）。两个客户端抢同一条通道，失败模式是静默的，不建议走。
+`codearts serve` + `attach <url>` 存在，二进制里也有 IDE ↔ 内核的 wire 契约。
+但**它就是 GUI 正在用的那条通道**，两个客户端抢同一条通道，失败模式是静默的。
 
 ### 2.3 文件轮询（兜底）
 
-`cli-data/log/` 有 `experience-*.log` 与 `kernel-*.log`，`storage/session_diff/*.json` 有会话 diff。
-**没有找到逐条消息的转录**（【实测】：`storage/` 下只有 `permission`、`sandbox`、`session_diff`）。
-所以「读转录推状态」这条路在 CodeArts 上不成立——这一点和 CodeBuddy 相反，反倒省掉了猜的诱惑。
+**没有逐条消息的转录**：`cli-data/storage/` 下只有 `permission/`、`sandbox/`、`session_diff/`。
+会话数据落在 SQLite `cli-data/opencode.db`（表：`session`、`message`、`part`、`event`、
+`permission`、`todo`…），日志是 key=value 文本流（`service=` 字段，含 `codeagent-permission-service`）。
+⇒ 「读转录推状态」这条 CodeBuddy 上的路子，在 CodeArts 上不成立，也就省掉了猜的诱惑。
 
-## 3. 能力评估
+---
+
+## 3. 插件契约（【实测】，含偏移）
+
+这条是本轮最值钱的产出，实现和后续 GUI 接入都直接用。
+
+**目录**：`{plugin,plugins}/*.{ts,js}` —— 花括号，**只一级，不递归**，`.ts` 和 `.js` 都收。
+`cwd` = 配置根目录，来源 `LW.directories(directory, worktree)`（84695402）：
+
+| 来源 | CodeArts 下的实际路径 |
+|---|---|
+| `Path.config`（= `KERNEL_CONFIG_DIR`） | `~/.codeartsdoer/{plugin,plugins}/` |
+| 从 `directory` 向上找到 `worktree` 的 `.codeartsdoer` | `<project>/.codeartsdoer/{plugin,plugins}/` |
+| home 下的 `.codeartsdoer` | `~/.codeartsdoer/`（与第一条重合） |
+| `$OPENCODE_CONFIG_DIR` | 未设置 |
+
+**导出**：loader **只读 `mod.default`**（`Ku0`，84702586）。`default` 必须是**对象**，含 `server()`（或 `tui()`，
+二者不能同时有），`id` 必须是 trim 后非空字符串。兜底分支 `G(mod)` 才是「遍历所有 export 找 function」。
+
+```ts
+export default {
+  id: "ci-notch",
+  async server(ctx: any) {                 // ctx = { client, project, worktree, directory, serverUrl, $ }
+    return { "permission.ask": async (input: any, output: any) => { /* output.status = "allow" | "deny" */ } };
+  },
+};
+```
+
+**`permission.ask`**（调用点 72060990，`permission-extension` / `Rvn`）：
+
+```js
+let o={...e,patterns:i,always:r,ruleset:u}, c={status:"ask"};
+if(yield*...n5.trigger("permission.ask",o,c)...,
+   c.status==="allow")return ... yield*Nn.succeed(void 0);
+if(c.status==="deny")return yield*new Dt.DeniedError(...);
+return yield*t.ask(o)      // 交回内核，走正常 TUI 弹窗
+```
+
+- input = `{id, sessionID, permission, patterns[], metadata{}, always[], tool?:{messageID,callID}}` + 追加的 `ruleset`
+  （`id` 由核心在 hook 之后生成，hook 里可能拿到 undefined）
+- output 初始 `{status:"ask"}`，**合法值仅 `ask | allow | deny`**；`allow` 跳过询问，`deny` 抛 `DeniedError`，
+  保持 `ask` 则落回 TUI 弹窗
+- **串行 await**：`Plugin.trigger` 是 `for (…) yield* promise(...)`（79605736），
+  handler 不 resolve → **整次工具调用一直挂着，此路径无超时**
+- handler 抛异常会被 catch 吞掉并记日志，然后按 `ask` 继续（等于退回原弹窗）
+
+**`event`**（79605736）：`subscribeAll()` 通配订阅，逐个调 `hook.event?.({event:{id,type,properties}})`，
+在 `Effect.sync` + `forkScoped` 里触发，**不 await** ⇒ 只能观察，不能改变行为。
+
+**全量钩子名**（`trigger("…")` 调用点枚举，共 20 个）：
+`chat.headers`、`chat.message`、`chat.params`、`command.execute.before`、
+`console.org.switch`、`experimental.chat.messages.transform`、`experimental.chat.system.transform`、
+`experimental.chat.tools.resolved`、`experimental.session.compacting`、`experimental.text.complete`、
+**`permission.ask`**、`prompt.paste`、`session.child.next`、`session.child.previous`、`session.parent`、
+`session.redo`、`shell.env`、`tool.definition`、`tool.execute.after`、`tool.execute.before`
+
+**client**：`baseUrl` 硬编码 `http://localhost:4096`，但 `fetch` 被换成
+`Server.Default().fetch`（79603860）⇒ 走进程内，TUI 模式下不需要真监听端口。
+
+**⚠️ 实测形状与 SDK 文档完全不同（2026-10-22）**：插件 ctx 里的 `client`
+**没有 `permission` 也没有 `question` 命名空间**（`permissionType`/`questionType` 均为 `undefined`）。
+它的 ownKeys 是 22 个：`_client, global, project, pty, config, tool, instance, path, vcs, session,
+command, provider, find, file, app, mcp, lsp, formatter, tui, auth, event, directory`；
+原型上只有一个生成方法 **`postSessionIdPermissionsPermissionId`**。
+所以按 SDK 文档写的 `client.permission.reply(...)` / `client.question.reply(...)` **在本分支上根本不存在**。
+
+权限回复的正确形式（`W9n` 包装器，内部 caller 就是这么调的）：
+```js
+await ctx.client.postSessionIdPermissionsPermissionId({
+  sessionID, permissionID, response: "once" | "always" | "reject",
+})
+```
+
+**但这个调用在 TUI 模式下会永久挂住**（【实测】：`eval` 之后既不 resolve 也不 reject，
+连 404 都不返回；因为它发生在插件加载阶段，直接导致 TUI 起不来 —— 见 `AGENTS.md §7.1` 第 20 条）。
+⇒ **事件式作答在 TUI 模式下不可用**，除非内核以 `--port` 启动。
+
+**加载失败的错误文案**（可直接反推原因）：
+`must default export an object with server()` / `has invalid server export` /
+`must default export either server() or tui(), not both` / `has invalid id type` / `has an empty id` /
+`Plugin export is not a function` / `does not expose a … entrypoint` / `module is empty`
+
+---
+
+## 4. 能力评估
 
 | 能力 | 可行性 | 证据 | 说明 |
 |---|---|---|---|
-| 通知「需要你批准」 | 高 | 【实测】`permission.ask` 钩子 | 复用现有 socket 协议，另写一个 `permission-ca` 动作即可 |
+| 通知「需要你批准」 | 高 | 【实测】`permission.ask` 钩子 | 复用现有 socket 协议，新写一个 `permission-ca` 动作 |
 | 通知「这一轮结束」 | 高 | 【实测】`session.idle` | 比 Trae 的 git tag 轮询干净 |
-| 就地批准 | 中高 | 【推断】钩子可改 `output.status` | 需一次真实会话验证；失败模式同 Claude（阻塞等我们回） |
-| 提问卡 | 中 | 【实测】`question.asked` + `question_reply` | **没找到 `question.ask` 这类钩子**，只有事件 → 大概率只能只读（同 CodeBuddy） |
+| 就地批准 | 中 | 【实测】事件式已被排除 | 只剩阻塞式（见 §4）；**无法表达 `always`** |
+| 提问卡 | 只读 | 【实测】无作答 API | ctx client 无 `question` 命名空间；与 CodeBuddy 同 |
 | 跳回 CLI 终端 | 高 | 与 Claude/CodeBuddy 同构 | CLI 是 TUI，进程有 tty，走现有 `ps -o tty` |
-| 跳回 GUI | 中 | 【实测】bundle id + URL scheme | 激活 App + 聚焦窗口，同 Trae（`docs/adr/0004`） |
-| 按平台开关 | 直接复用 | `AgentCapability` | 新增 `AgentType.codeArts`，能力上限给 notify + jump，approve 待验证后再开 |
+| 跳回 GUI | 待办 | 【实测】bundle id + URL scheme | 见 §7 |
+| 按平台开关 | 直接复用 | `AgentCapability` | 新增 `AgentType.codeArts`，能力上限先给 notify + jump |
 
-## 4. 代价与风险（与已有两个平台对比）
+### 就地批准的两条路线：**事件式已被实测排除**
 
-| | CodeBuddy | Trae | CodeArts（本方案） |
-|---|---|---|---|
-| 接入方式 | 改 settings.json 的 hooks | 轮询 git tag | **往插件目录放 JS 文件** |
-| 我们能控制的失败面 | hook 脚本 exit 0 | 只读，零风险 | 插件在**agent 进程内**跑，抛异常可能连带权限流程 |
-| 需要重启 | 否 | 否 | 是（插件在启动时加载） |
-| 卸载 | 删 hook 条目 | 无 | 删文件 |
+| | 阻塞式（**保留**） | 事件式（**已排除**） |
+|---|---|---|
+| 做法 | 在 `permission.ask` 里 await 我们的 socket，答完返 `allow` / `deny` | `permission.ask` 放行，靠 `event` 收 `permission.asked` 发卡，点完调 API 回写 |
+| 实测 | 待验（需要真卡片） | ❌ 回写 API 在 TUI 模式下**永久挂住**；且 ctx client 上没有 `permission` 命名空间 |
+| TUI 表现 | **不弹窗**，弹窗被我们接管 | — |
+| 语义 | **无法表达 `always`**（钩子层不持久化） | — |
+| 风险 | 插件挂死 → 整次工具调用挂住，无内置超时，**必须自带 `setTimeout` 兜底** | — |
 
-风险具体化：插件是 Bun 模块，我们要在里面开 UDS 连接、等回复。若我们的 socket 不可用而插件忘记
-超时，**那次工具调用会一直挂着**——比 Claude 的 hook 更糟，因为 hook 是子进程、有 `timeout` 字段，
-而插件没有等价的内置超时。所以插件里必须自己设 `setTimeout` 兜底 `reject`。
+⇒ 实现时**只能按阻塞式设计**，并且卡片上的按钮只能有「允许 / 拒绝」两个，没有「始终允许」。
 
-## 5. 尚未验证的三件事
+---
 
-1. **插件目录到底是哪个**。加载器用 `glob("{plugin,plugins}/*.{ts,js}", {cwd})`，`cwd` 由调用方传入；
-   二进制里同时存在 `~/.config/opencode` 与 `~/.codeartsdoer`，无法从静态代码断定本项目会用哪个。
-2. **`permission.ask` 的 input/output 精确形状**（字段名、`output.status` 的取值域）。opencode 上游是
-   `{status: "ask" | "allow" | "deny"}`，但本分支的回复词表是 `once | always | reject`——两者是否同一层
-   还没对上。
-3. **提问是否真的只有事件没有钩子**。只读卡已经够用（能看能跳回），但决定了要不要多写一个状态机。
+## 5. 实测结果（2026-10-22）
 
-### 建议的探针（需要人跑，成本≈一次极短会话）
+静态取证能证明「代码存在且会执行」，**不能证明「我们放进去的文件真的被加载」**。
+以下四条已用探针（一次真实 CLI 会话 + 若干次启动）回答，**逐条【实测】**：
 
-```bash
-mkdir -p ~/.config/opencode/plugin
-cat > ~/.config/opencode/plugin/ci-probe.js <<'EOF'
-import { appendFileSync } from "node:fs"
-const log = (m) => appendFileSync("/tmp/codearts-plugin-probe.log", `${new Date().toISOString()} ${m}\n`)
-log("loaded")
-export const CiProbe = async () => {
-  log("handler built")
-  return {
-    "permission.ask": async (input, output) => {
-      log("permission.ask " + JSON.stringify({ input, output }))
-    }
-  }
-}
-EOF
-codearts run --help   # 先看这个子命令的参数，确认不会真的花 token
-```
+| # | 问题 | 结果 |
+|---|---|---|
+| 1 | 插件是否被加载 | ✅ 加载。生效目录 = **`~/.codeartsdoer/plugins/`**（复数），`kernel_data_dir=cli-data` 确认是 CLI 内核不是 GUI |
+| 2 | `permission.ask` 的 input 实际形状 | ✅ 字段为 `permission` / `patterns` / `always` / `metadata` / `sessionID` / `tool` / `ruleset`；**确实没有 `id`**；output 默认 `{status:"ask"}` |
+| 3 | 写回是否可达 | ❌ **不可达**。ctx client 没有 `permission` 命名空间；原型上的 `postSessionIdPermissionsPermissionId` 在 TUI 模式下**永久挂住**（既不 resolve 也不 reject） |
+| 4 | 提问是否只有事件 | ✅ 只有事件。`tool.before question` 之后直接是 `event question.asked`，**中间没有 `permission.ask`**；且 ctx client 上连 `question` 命名空间都没有 |
 
-然后在一个**临时目录**里让 codearts 触发一次需要批准的操作（例如让它写一个文件），观察
-`/tmp/codearts-plugin-probe.log`：
+回复词表也是实测读到的：`permission.replied {sessionID, requestID, reply:"once"}`；
+`question.replied {sessionID, requestID, answers:[["户外活动"]]}`。事件流健康
+（`message.part.updated` / `session.updated` / `message.part.delta` / `tui.toast.show` 等全部可见），
+`session.idle` 真实存在 ⇒ **只读通知这条路是通的**。
 
-- 出现 `loaded` → 目录猜对了，外部插件确实加载
-- 出现 `permission.ask {...}` → 钩子拿到完整 input，可据此定字段名与状态值
-- 什么都不出现 → 换项目级 `<repo>/.opencode/plugin/` 再试一次
+### 由此得出的结论
+
+- **只读通知 + 跳回 CLI：做。** 事件流已实测可用，这是本轮唯一无争议的产出。
+- **就地批准：只剩阻塞式一条路。** 在 `permission.ask` 里 await 我们的卡片再改 `output.status`，
+  代价是无法表达 `always`（钩子层不持久化）。事件式已被实测排除。
+- **提问卡：只能只读**，同 CodeBuddy——作答需要的 API 在这条链路上不存在。
+
+### 闸门表（事先定死，避免阴性结果被事后解释）
+
+| 观测 | 结论 |
+|---|---|
+| 两个导出形式都无 `eval` 日志 | **不可行**，P3 结案；不走 serve/SSE 那条 GUI 通道 |
+| 加载成功、事件流正常 | **通知可行**（`session.idle`），P3 至少做到只读 |
+| `reply-reject ok` | **就地批准可行**（事件式），可进入实现 |
+| `reply-reject failed`（无 HTTP server / 401 / not found） | 就地批准降级为「阻塞式待验」；本轮只写「只读可行」 |
+| `permission.asked` 出现但无对应 `permission.ask` 钩子 | 钩子名不匹配；换 `tool.execute.before` 兜底观测 |
+
+同一个未知数**最多重试一次**，不做无上限试探。
+
+### 风险登记
+
+- 上游 opencode 从 **v1.2.27** 起不再 trigger `permission.ask`（V2 改名为 `ctx.permission.hook("evaluate")`）。
+  本分支仍保留，说明是**分叉保留的旧钩子，不是新特性** —— 随时可能在版本升级中被移除。（【文档】+【实测】）
+- 插件在 agent 进程内运行，没有 hook 那样的 `timeout` 字段；任何阻塞都必须自己 `setTimeout` 兜底。
+- 上游 V1 对象形式只认 `server`，不认 `setup`；写错会抛 `Plugin export is not a function`。
+
+---
 
 ## 6. 建议
 
-- **不要现在做**。SRS 把 CodeArts 排在 P2，而这条路径的前置（探针 1、2）需要你本机跑一次会话，
-  且它的独有价值（就地批准）与 CodeBuddy 已覆盖的场景高度重叠。
-- 真要做时的顺序：`AgentType.codeArts` + 只读通知（`session.idle` 一轮结束）→ 跳回 → 再评估批准。
+- **本轮只做 CLI**，GUI 列为待办（§7）。理由：GUI 的 edit/write/webfetch 全 `allow`，本轮验不到权限卡；
+  且 GUI 体验本身不佳，优先级靠后。
+- **实施顺序**（探针通过后）：`AgentType.codeArts` + 只读通知（`session.idle`）→ 跳回 → 再评估就地批准。
   先做只读部分的好处是不碰权限路径，插件崩了也只影响通知。
-- **和 Trae 的取舍**：Trae 只有 git tag 轮询，CodeArts 至少还有 `session.idle` 与 `permission.ask`。
-  若将来只维护一个 GUI 平台，CodeArts 的接入质量更高。
+- 探针脚本：`scripts/probe-codearts.sh`（`install` / `report` / `uninstall` / `status`）。
+  它**只写日志、不改 `output.status`、不阻塞、不启动 codearts** —— 跑会话是你自己的事。
+- 不要为了拿到答案而在探针里做自动放行（红线：never auto-approve）。写回验证只用 `reject`。
+
+---
+
+## 7. GUI 待办（backlog）
+
+扩展到 GUI 之前，**这些已经查过了，不要重查**：
+
+已经定案的（【实测】）：
+
+| 项 | 结论 |
+|---|---|
+| 启动者 | 内置扩展 `huaweicloud.codearts-snap` → `spawn(kernel, ["--port=N","serve"])` |
+| 内核二进制 | `~/.codeartsdoer/CodeArts_Agent/AgentKernel_Vscode_26_10_0_1_0_0-1159287104046016`，与 CLI 不同 sha256 |
+| 数据目录 | `~/.codeartsdoer/codearts-data`（与 CLI 的 `cli-data` 分开，各有 `opencode.db`） |
+| 是否传 `--pure` | **否**，扩展里 `--pure` / `OPENCODE_PURE` 均 0 命中 ⇒ 外部插件照常加载 |
+| 插件 glob | GUI kernel 里有逐字对应的 `{plugin,plugins}/*.{ts,js}` |
+| 权限策略 | edit/write/webfetch = `allow` ⇒ GUI 侧权限需求极低 |
+| 会话数据 | `codearts-data/opencode.db`，`storage/session_file_diff/`（12 个子目录） |
+| 另一处 `plugins/` | `ExtensionManager.getComponents` 扫的是**扩展安装目录**下的 `plugins/*.ts`，只产出元数据，不是插件加载器 —— 别被它误导 |
+
+还没查的（GUI 扩展时再动）：
+
+1. GUI kernel 的 `KERNEL_CONFIG_DIR` 实际值（静态只能推定为 `~/.codeartsdoer`，未运行时确认）
+2. GUI 的 session id 格式与 `codearts-data/opencode.db` 的对应关系
+3. GUI 跳回方式：激活 App + URL scheme（`codearts-agent://`）能否定位到具体会话窗口
+4. GUI 下 `serverUrl` 是真实端口还是仍是 `opencode.internal`

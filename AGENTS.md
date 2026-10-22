@@ -158,7 +158,16 @@ Do NOT test: UI views, AppleScript jump, window layer.
     mystery. Use this before concluding that one CLI's question "leaked" into another's
     pipeline.
 
-20. **The notch panel is invisible to AX reads and to synthetic input** (measured 2026-10-22
+20. **In a CodeArts plugin, never `await` anything at plugin-load time** (paid for on 2026-10-22
+    by making CodeArts unable to start). A plugin's `server(ctx)` body that awaits the ctx
+    client's API **hangs forever in TUI mode** — it does not reject, does not time out, does not
+    return 404. Because plugin loading is on the kernel's startup path, the TUI never renders.
+    Measured four times: `eval` was logged, then nothing, and startup stalled at the same point.
+    *Rule*: any `await` inside a plugin must be wrapped in `Promise.race` with an explicit
+    `setTimeout`, both at load time and inside every hook (`permission.ask` is awaited serially,
+    so a hung handler wedges the whole tool call). Prefer logging a known endpoint's response
+    over awaiting an unknown one.
+21. **The notch panel is invisible to AX reads and to synthetic input** (measured 2026-10-22
     by dispatching a computer-use agent at it, task `20261022-tab-strip-scroll-r2`):
     - its window node reports **0 AX children**, so `scroll` (which needs an `element_id`)
       has no target, and the expanded panel does **not** appear in the window enumeration
