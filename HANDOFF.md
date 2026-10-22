@@ -7,9 +7,9 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`；HEAD `1f645d9`（本文件自己也是提交）
-- 本轮共 15 个提交，从 `00607a2`（SIGPIPE 兜底）起算
-- 回归 **56/56**；`BUILD SUCCEEDED`
+- 分支 `feat/multi-agent-notch`；HEAD 见 `git log -1`（本文件自己也是提交）
+- 本轮共 19 个提交，从 `00607a2`（SIGPIPE 兜底）起算
+- 回归 **56/56**（2026-10-22 21:21 针对本轮 Swift 改动重跑，`ParserTests: 56/56 passed, 0 failed`）；`BUILD SUCCEEDED`
 - **未 push、未打 tag、未合入 `stable`**
 - 已安装 app = 当前 HEAD 的 Debug 构建（20:54 启动，运行时 pid 会变，用 `pgrep -x "Coder Island"` 查）；
   `~/.codeartsdoer/plugins/coder-island.ts` 与 bundle 内那份 hash 一致（`6fbb27bb…`）
@@ -34,6 +34,8 @@
 4. **控制菜单遮挡 —— 已修（`1f645d9`）。** 实际是两个问题：底板 `0.92` 透明让行文字透出来
    （看起来像重叠），以及菜单高度不计入展开高度导致底部被 `clipped()` 切掉。窗口层是红线
    不能改，于是改为完全不透明底板 + 压缩行高（34→27pt、字号 13→12），菜单整体塞进最矮面板。
+5. **卡片标题误显示 Claude —— 已修（`55c1459`）。** `agentDisplayName` 原本是二元三目，
+   `origin` 不是 codebuddy 就落到 Claude；改成按 `origin` 显式 switch，CodeArts 返回 CodeArts。
 
 **顺带确认的行为**：一轮任务连出 10 张卡是正常的——`codearts_cli.json` 没有 permission 规则，
 `read` / `glob` 也要问；回合结束后 CodeArts 往 `~/.codeartsdoer/memory/` 写记忆同样要权限。
@@ -41,13 +43,20 @@
 
 ## 3. 下一步（按优先级）
 
-1. **可选：把插件的 `PERMISSION_WAIT_MS` 接到 TTL 配置上。** 现在写死 100 秒，TTL 滑块
-   30–300 秒，两者是「取小」关系而不是同一个数。接的话复用设置页现有的写入路径，
-   别新增配置文件格式。
-2. **可选：减少卡量。** 给 `~/.codeartsdoer/codearts_cli.json` 配 allow 规则（例如放行
-   `read` / `glob`）——这是用户配置，不改代码；改前先看 `docs/known-gaps.md` 的取舍说明。
+1. **SRS §13 阶段 6（视觉调整）是唯一剩下的开发任务。** 6.1 提取设计参数产出
+   `design-spec.md`，6.2 按参数调整卡片样式；6.3–6.5 在 SRS 里仍是「待定」，别自己拍板。
+2. **收口**：合入 `stable` + 打 tag 是用户的动作，agent 不做。
 3. **提问卡仍只读**：CodeArts 没有可用的作答 API（与 CodeBuddy 同）。
-4. **收口**：合入 `stable` + 打 tag 是用户的动作，agent 不做。
+
+### 已否掉、别再提
+
+- **把 `PERMISSION_WAIT_MS` 接到 TTL**：TTL 到点时服务端 `retire()` 会回写 `{}`，插件读到
+  就立刻返回 `ask`，实际等待已经是 `min(TTL, 100s)`。接上去唯一的效果是把最坏等待从
+  100 秒拖到 300 秒。代码位置 `HookServer.swift:505`、`coder-island.ts:306`。
+- **让 agent 去改 `codearts_cli.json` 降卡量**：那是用户自己的环境（AGENTS §9）。可行片段
+  与实测边界写在 `docs/codearts-investigation.md §11`，应用与否由用户决定。
+- **对 `~/.codeartsdoer/memory/**` 的写卡做特殊处理**：用户明确要保留这些卡，用它们感知
+  CodeArts 什么时候写记忆、记忆机制是否合理。别当噪音过滤掉。
 
 ## 4. 别重复挖
 
