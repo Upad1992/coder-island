@@ -15,7 +15,8 @@
   2. 会话 id（`b35600e`）：删掉「取目录里最新转录」的猜测，只认 hook 上报的 `(conversationId, $PPID)`
   3. CodeBuddy 提问卡（`4223d96`）：从 `Notification` 发现提问，卡片**只读**（能看能跳回，不能作答）
 - 回归 **56/56**（原 54 + `questionFields` 两条）；app 已装并被使用验证；工作区干净（除 `.claude/settings.local.json`，工具自动写的）
-- **2026-10-22 本轮**：队列 #8（答复日志）与 #1（提问卡改用 `PreToolUse`）已落地，细节见 §5
+- **2026-10-22 本轮**：队列 #8、#1、#2、#3、#4、#7 完成并提交；#5 判定「不可构造」后关闭（见 §8）；
+  #6 仍押后。本轮还误杀过用户的一个 TyporaLinux 会话，教训见 §7 第 15 条
 - **从未 push**，也从未 tag / merge
 
 ## 2. 构建与验收回路
@@ -166,7 +167,9 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
   `PermissionRequest` 不带 `tool_use_id`），会滞留到 TTL
 - **按 Esc 中断后卡片滞留到 TTL**：hook 子进程不会被杀，我们无从得知 turn 已放弃
 - **用户在终端里点拒绝**：工具不执行 → 没有 `PostToolUse` → 卡等 TTL
-- **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 仍取数组 `.first`
+- **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 仍取数组 `.first`。
+  注（2026-10-22）：CodeBuddy 同批工具调用串行，这个场景在它上面可能**永远触发不了**；
+  Claude 是否并行尚未验，别按「已确认」对待
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势没测成
 - **Trae 的「等用户回答」抓不到**：卡片文案必须中性（「这一轮结束了」）
 - **`TODO(trae)` 共 7 处**，等阶段 6 定稿配色后再换专用像素角色
@@ -231,10 +234,10 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 | 2 | SRS 6.5：只读提问卡与可作答卡视觉区分 | ✅ 2026-10-22 | 走「整卡一个动作」：只读卡选项无序号、无 hover、整卡点=跳回终端；截图已验 |
 | 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ✅ 2026-10-22 | tooltip 按平台分叉：Claude 说「只是隐藏，终端那份还开着」，CodeBuddy 说「关掉后终端才弹」 |
 | 4 | SRS 6.3：作废时的轻量反馈 | ✅ 2026-10-22 | `retiringRequestIds` + 0.45s：变暗 + 右上「Closed」角标后移除；截图只抓到变暗那一帧，角标与它同一个 modifier |
-| 5 | 真实双调用并发验收 | ⛔ 不可构造（CodeBuddy 串行） | 2026-10-22 实测：卡挂起 99 秒期间，同批的 `git status` 没有任何事件；作答后两者才顺序完成。要真验只能去 Claude（并行成立与否也未知），而 Claude 的卡是 nil id，只能证 nil 分支。现有覆盖：`eventCompletesPendingRequest` 四条单测 + 两张卡按各自 id 撤的合成测试 |
+| 5 | 真实双调用并发验收 | ✅ 关闭（不可构造） | 2026-10-22 实测：卡挂起 99 秒期间，同批的 `git status` **没有任何事件**；作答后两者才顺序完成 —— CodeBuddy 同批工具调用串行，「一个被门挡、另一个在跑」造不出来。现有覆盖：`eventCompletesPendingRequest` 四条单测（同 id 撤 / 不同 id 不撤 / 事件无 id 不撤 / 卡无 id 不撤）+ 两张卡各按自己的 id 撤的合成实测。**重开条件**：某平台确认同批调用并行（Claude 未验）时再回来做 |
 | 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
 | 7 | 阶段 7：CodeArts CLI 调研 | ✅ 2026-10-22 | 结论：opencode 分支，插件钩子里有 `permission.ask`（可作答）；代价是往插件目录放 JS，且仍缺两项探针。见 `docs/codearts-investigation.md` |
-| 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | `Answer id=… decision=…`；待用户点一次卡片确认该行出现 |
+| 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | 已在**真实卡**上确认：`Answer id=AB14471D sid=01a16105 decision=allow age=99s`，紧随 `PostToolUse` 与 `Stop` |
 
 做 2–4 时一起看，避免三次改同一处样式。
 
