@@ -83,6 +83,73 @@ Do NOT test: UI views, AppleScript jump, window layer.
 3. **`debugLog()` goes to `os_log`, not a file** — `log show` often misses it. Write to a
    file explicitly if you need it persisted.
 
+4. **Synthetic clicks do not work.** `AXIsProcessTrusted()` is always false inside a
+   `swift -e` child, because TCC attributes the grant to the throwaway binary whose path
+   changes every run; `osascript` is rejected as its own client (`-25211`).
+   *Consequence*: interactive acceptance is always the user's job. Moving the pointer
+   (`CGWarpMouseCursorPosition`) is fine and is how screenshots get framed.
+
+5. **ardot MCP cannot draw prototype links**: writing `reactions` returns `updated: {}`
+   and silently drops them.
+
+6. **`.frame(maxWidth:)` on `Text` inside a horizontal `ScrollView` takes the full width.**
+   Hug the content and truncate the string instead.
+
+7. **Low-alpha white over black is eaten by the compositor.** Any small fill must be an
+   explicit RGB (see `TagBadge`, `PendingTabStrip.selectedFill`).
+
+8. **One synthetic request per process.** Two connections from the same process make the
+   second `sendall` raise `BrokenPipeError`.
+
+9. **A workflow's `parallel` / `pipeline` accepts at most 50 items**; beyond that the
+   whole round produces nothing.
+
+10. **Accessibility permission is only needed for Warp / Ghostty jumps.** iTerm2 and
+    Terminal go through AppleScript. Install with `ditto` in place — deleting the bundle
+    makes TCC treat it as a new app.
+
+11. **Before claiming a hook does not fire, confirm it is actually installed** (paid for on
+    2026-10-21). A `PreToolUse` + `AskUserQuestion` entry was asserted to "never fire" while
+    it had simply not been written yet; it does fire, with full `tool_input` and `tool_use_id`.
+
+12. **Never infer a session id from "the newest transcript in the directory"** (removed once,
+    do not bring it back). A dead process's file is always the newest, so a live session
+    inherits someone else's conversation and shows a question that never resolves.
+
+13. **`Retire` only records endings without an answer.** A click writes `Answer`
+    (added 2026-10-22). To prove a card was *not* retired you still need the log **plus**
+    a screenshot.
+
+14. **The same `×` means different things on a permission card and a question card**, and
+    behaves differently on Claude vs CodeBuddy — read `docs/card-actions.md` before touching
+    that code.
+
+15. **Projects in `trustedDirectories` never raise a permission card** (measured 2026-10-22):
+    with this repo listed, a batch of `git log` + `git status` executed outright and the log
+    contained only `PostToolUse`. Building a pending request needs a *different* directory.
+    Note the trust dialog itself does **not** silence prompts (`/private/tmp/ci-probe` still
+    prompted after being trusted), so why this repo stays silent is still unexplained.
+
+16. **Tool calls in one batch are serial** (measured 2026-10-22): with `touch` blocked on a
+    card for 99 s, its sibling `git status` produced no event at all; both completed only
+    after the card was answered. **Two `PostToolUse` lines in the same second are not proof
+    of parallelism** — the log has one-second resolution.
+
+17. **Nested / headless `codebuddy`** (measured 2026-10-22):
+    - `-p` mode never asks for permission — it denies outright, and no `PermissionRequest`
+      appears in the log ("non-interactive mode cannot prompt").
+    - A nested interactive instance needs an explicit `--port`, otherwise it collides with
+      the parent's fixed port (`Failed to start server. Is port … in use?`).
+
+18. **Never kill a process you have not proven is yours** (paid for on 2026-10-22 by killing a
+    live user session). pid 3863 was assumed to be a leftover from a `-p` experiment; it was
+    the user's active session in `~/Workspace/Github/TyporaLinux` (`01a16102-…`), whose
+    transcript stops at the moment it was killed. Two signals were already on screen and
+    ignored: its start time (08:26:29) preceded the experiment (08:28:45), and its parent was
+    the user's long-lived interactive zsh, not a transient shell spawned by a tool call.
+    *Rule*: `ps -o pid,ppid,lstart` before any `kill` / `pkill`; when the check does not
+    match, **ask** instead of letting a plausible story decide.
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the

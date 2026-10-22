@@ -16,7 +16,7 @@
   3. CodeBuddy 提问卡（`4223d96`）：从 `Notification` 发现提问，卡片**只读**（能看能跳回，不能作答）
 - 回归 **56/56**（原 54 + `questionFields` 两条）；app 已装并被使用验证；工作区干净（除 `.claude/settings.local.json`，工具自动写的）
 - **2026-10-22 本轮**：队列 #8、#1、#2、#3、#4、#7 完成并提交；#5 判定「不可构造」后关闭（见 §8）；
-  #6 仍押后。本轮还误杀过用户的一个 TyporaLinux 会话，教训见 §7 第 15 条
+  #6 仍押后。本轮还误杀过用户的一个 TyporaLinux 会话，教训见 `AGENTS.md §7.1` 第 18 条
 - **从未 push**，也从未 tag / merge
 
 ## 2. 构建与验收回路
@@ -177,42 +177,11 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
   用户却说是 CodeBuddy；CodeBuddy 的 settings 只挂 `permission-cb`，二进制也不引用
   `~/.claude/settings.json`。至今没有解释
 
-## 7. 已踩过的坑（durable）
+## 7. 已踩过的坑
 
-1. **`swift` 临时二进制跑合成点击无效**：`AXIsProcessTrusted()` 在子进程里恒为 false，TCC 把权限
-   归给临时产物（路径每次变）。`osascript` 也被当成独立客户端拒绝（`-25211`）。
-   **结论：合成点击这条路不通，交互验收交给用户手点**；移动指针不受影响。
-2. **ardot MCP 不支持原型连线**：写 `reactions` 返回 `updated: {}`，静默丢弃。
-3. **`Text` 上的 `.frame(maxWidth:)` 在横向 `ScrollView` 里取满上限**：改成按内容 hug + 字符串截断。
-4. **低透明度白叠黑会被合成器吃掉**：小面积填充一律写显式 RGB。
-5. **合成请求必须一条一个进程**：同一进程连续两条连接，第二条 `sendall` 抛 `BrokenPipeError`。
-6. **工作流的 `parallel`/`pipeline` 单次最多 50 项**：超了整轮无产出。
-7. **辅助功能授权**：已改成按需请求（只在跳 Warp / Ghostty 时），安装用 `ditto` 原地覆盖。
-   iTerm2 / Terminal 走 AppleScript，**不需要**这个权限。
-8. **判断某个 hook 到底会不会触发之前，先确认它真的装进了 settings**（2026-10-21 栽在这）：
-   当时断言「`PreToolUse` + matcher `AskUserQuestion` 从不触发」，实际是那条 hook 还没被写入。
-   事后实测它**会**触发，而且带完整 `tool_input` 与 `tool_use_id`。
-9. **别用「目录里最新的转录」猜会话 id**（已删，别加回来）：死进程留下的文件永远最新，
-   会把活会话的行套成别人的对话，显示一条永远没有结果的提问。
-10. **`Retire` 只记录「作废」**：用户点按钮答复不写日志。想证明卡片没被撤，必须日志 + 截图。
-11. **同一个 `×` 在权限卡与提问卡上语义不同**（撤回 vs 拒绝），在 Claude 与 CodeBuddy 上后果也不同
-    —— 完整对照见 `docs/card-actions.md`，改这块之前先读它。
-12. **`trustedDirectories` 里的项目不会弹权限卡**（2026-10-22 实测）：本仓库在该列表里（`~/.codebuddy/settings.json`），
-    同一批发 `git log` + `git status` 都直接执行，日志只有 `PostToolUse`、没有任何 `PermissionRequest`。
-    要造待决请求必须换目录。注意**信任对话框本身不会关掉询问**（`/private/tmp/ci-probe` 加进列表后仍弹卡），
-    所以本仓库不弹卡另有原因，仍未查明。
-13. **同一批工具调用是串行的**（2026-10-22 实测）：`touch` + `git status` 同批发出，`touch` 被卡挡住的 99 秒里
-    `git status` 一次 `PostToolUse` 都没有，作答后两者才顺序完成。**别把「两条 `PostToolUse` 同一秒」当并行证据**
-    ——日志只到秒。
-14. **嵌套/无头 `codebuddy` 的两个坑**（2026-10-22 实测）：
-    - `-p` 模式**不询问权限**，直接 deny，日志里没有 `PermissionRequest`（模型原话「non-interactive mode 无法提示授权」）
-    - 嵌套交互式实例必须显式 `--port`，否则与父会话的固定端口冲突（`Failed to start server. Is port … in use?`）
-15. **不要凭「看起来像自己留下的孤儿」就杀 `codebuddy` 进程**（2026-10-22 教训，代价是杀了用户的任务）：
-    当时把 pid 3863 当成 `-p` 试验的残留杀掉，实际上是用户在 `~/Workspace/Github/TyporaLinux` 的
-    活跃会话（`01a16102-0b9a-7f9d-ab99-4ed4663851a1`），其 transcript 恰好在被杀那一刻停止。
-    两个当时就摆在眼前、被我忽略的判据：**启动时间 08:26:29 早于我的试验 08:28:45**、**父进程是用户
-    10-21 19:25 起的交互 zsh**（不是 Bash 工具起的临时 shell）。
-    规则：kill 之前先 `ps -o pid,ppid,lstart` 核对启动时间与父进程；对不上就**问**，不要靠叙事自洽。
+长期坑与环境事实**不在本文件**（本文件每轮整篇重写，写在这里下一轮就丢）。
+全部条目见 `AGENTS.md §7.1 Known Environment Traps`（自动注入，18 条）；
+决策与取舍见 `docs/adr/`。新增坑请**直接写进 AGENTS.md §7.1**，不要写这里。
 
 ## 8. 下一步：任务队列
 
@@ -235,11 +204,11 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 | 3 | SRS 6.4：权限卡 `×` 的语义与外观 | ✅ 2026-10-22 | tooltip 按平台分叉：Claude 说「只是隐藏，终端那份还开着」，CodeBuddy 说「关掉后终端才弹」 |
 | 4 | SRS 6.3：作废时的轻量反馈 | ✅ 2026-10-22 | `retiringRequestIds` + 0.45s：变暗 + 右上「Closed」角标后移除；截图只抓到变暗那一帧，角标与它同一个 modifier |
 | 5 | 真实双调用并发验收 | ✅ 关闭（不可构造） | 2026-10-22 实测：卡挂起 99 秒期间，同批的 `git status` **没有任何事件**；作答后两者才顺序完成 —— CodeBuddy 同批工具调用串行，「一个被门挡、另一个在跑」造不出来。现有覆盖：`eventCompletesPendingRequest` 四条单测（同 id 撤 / 不同 id 不撤 / 事件无 id 不撤 / 卡无 id 不撤）+ 两张卡各按自己的 id 撤的合成实测。**重开条件**：某平台确认同批调用并行（Claude 未验）时再回来做 |
-| 6 | CodeBuddy 同等并发测试 | 🟡 押后 | 等日常使用中自然遇到 |
+| 6 | CodeBuddy 同等并发测试 | ✅ 随 #5 关闭 | 同批工具调用串行，构造不出并发；理由与 #5 相同，等平台支持并行再一起重开 |
 | 7 | 阶段 7：CodeArts CLI 调研 | ✅ 2026-10-22 | 结论：opencode 分支，插件钩子里有 `permission.ask`（可作答）；代价是往插件目录放 JS，且仍缺两项探针。见 `docs/codearts-investigation.md` |
 | 8 | 给「答复」也写一行日志 | ✅ 2026-10-22 | 已在**真实卡**上确认：`Answer id=AB14471D sid=01a16105 decision=allow age=99s`，紧随 `PostToolUse` 与 `Stop` |
 
-做 2–4 时一起看，避免三次改同一处样式。
+做 2–4 时一起看，避免三次改同一处样式。（已按此一次改完，2026-10-22）
 
 ## 9. 环境状态（用户机器）
 
@@ -254,4 +223,4 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 - TTL 用户设置 = **300 秒**（`defaults read com.coderisland.app pendingRequestTTLSeconds`），
   所以 `reason=ttl` 在造卡后约 300–310 秒出现
 - 屏幕 2560×1664、缩放后 1920×1080；刘海槽位在顶部居中
-- 辅助功能已授权给 iTerm（与合成点击无关，见 §7 第 1 条）
+- 辅助功能已授权给 iTerm（与合成点击无关，见 `AGENTS.md §7.1` 第 4 条）
