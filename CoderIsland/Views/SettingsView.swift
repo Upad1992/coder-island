@@ -302,6 +302,13 @@ struct SettingsView: View {
                 .onAppear {
                     codeArtsPluginState = HookInstaller.shared.codeArtsPluginState
                 }
+                // `onAppear` only fires the first time the row is mounted: the
+                // settings window is retained and re-used, so a plugin swapped
+                // out by hand kept showing the old label until relaunch
+                // (measured 2026-10-22). Re-read whenever the window becomes key.
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                    codeArtsPluginState = HookInstaller.shared.codeArtsPluginState
+                }
             }
         }
 
