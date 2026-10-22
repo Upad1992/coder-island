@@ -7,8 +7,9 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`，HEAD `692ba0b`；`stable` 与它同一提交
-- tag **`v0.6-cards`** 指向 `b0bfd74`（比 `stable` 少一个纯文档提交）；历史 tag
+- 分支 `feat/multi-agent-notch`；`stable` 与它同一提交；精确 HEAD 用 `git log -1` 查
+  （本文件自己也是提交，写死 hash 必然落后一次）
+- tag **`v0.6-cards`** 落在本轮 `stable` 上（`git rev-parse v0.6-cards` 查确切值）；历史 tag
   `v0.1.0`→`v0.2-codebuddy`→`v0.3-tabs`→`v0.4-capabilities`→`v0.5-trae`
 - 回归 **56/56**；app 已装最新构建并在用
 - **任务队列已清空**（本轮完成 #1–#8，其中 #5/#6 判定「不可构造」后关闭）
