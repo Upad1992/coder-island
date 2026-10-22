@@ -173,9 +173,11 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 - **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势没测成
 - **Trae 的「等用户回答」抓不到**：卡片文案必须中性（「这一轮结束了」）
 - **`TODO(trae)` 共 7 处**，等阶段 6 定稿配色后再换专用像素角色
-- **`ask` 动作的来源存疑**：2026-10-21 有一次提问走 `ask` 分支，转录在 `~/.claude` 下（Claude 会话），
-  用户却说是 CodeBuddy；CodeBuddy 的 settings 只挂 `permission-cb`，二进制也不引用
-  `~/.claude/settings.json`。至今没有解释
+- **`ask` 动作的来源存疑 → 已查明（2026-10-22）**：那次是 `sid=01a15c9e`、2026-10-21T11:17:05Z 的
+  `AskUserQuestion` 行。它**前面没有同会话的 `PreToolUse`**，而历史上 22 条 ask 里只有 3 条没有前导，
+  另两条 `fake-ms` / `ask-peer` 都是明确的合成请求；当时那台会话正在跑注入脚本（11:16:44 的 Bash payload
+  里就写着 `send permission …`）。结论：它是**用真实 sid 发出的合成请求**（为了让卡渲染在真实行上），
+  不是 CodeBuddy 走了 Claude 的通道。判据已写进 `AGENTS.md §7.1` 第 19 条
 
 ## 7. 已踩过的坑
 

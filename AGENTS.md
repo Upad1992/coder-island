@@ -150,6 +150,14 @@ Do NOT test: UI views, AppleScript jump, window layer.
     *Rule*: `ps -o pid,ppid,lstart` before any `kill` / `pkill`; when the check does not
     match, **ask** instead of letting a plausible story decide.
 
+19. **A real `ask` is always preceded by `PreToolUse` for the same session** (measured
+    2026-10-22 over 22 historical `AskUserQuestion` ingress lines: 19 had a matching
+    `PreToolUse` within the previous five lines, and the 3 that did not were synthetic
+    requests — `fake-ms`, `ask-peer`, and one sent with a real session id). So a bare
+    `AskUserQuestion` line with no lead-in is a **synthetic request**, not a platform
+    mystery. Use this before concluding that one CLI's question "leaked" into another's
+    pipeline.
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
