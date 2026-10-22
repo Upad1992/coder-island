@@ -213,8 +213,13 @@ class HookServer {
             // blocks until we answer (docs/adr/0008). The payload carries no
             // id — the hook is never given one — so this card can only end by
             // a decision, a dead peer, or TTL.
-            let toolName = (json["tool"] as? String) ?? "CodeArts tool"
+            // The hook's `tool` field is not reliably a string (measured: it
+            // arrived empty), so fall back to what the request is about.
+            let rawTool = (json["tool"] as? String) ?? ""
             let permission = (json["permission"] as? String) ?? ""
+            let toolName = rawTool.isEmpty
+                ? (permission.isEmpty ? "CodeArts" : permission)
+                : rawTool
             let patterns = (json["patterns"] as? [String]) ?? []
             HookServer.traceEventIngress(
                 eventName: "PermissionRequest",

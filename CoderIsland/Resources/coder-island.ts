@@ -123,6 +123,16 @@ function send(
 /// card while busy elsewhere, short enough that a wedged tool call recovers.
 const PERMISSION_WAIT_MS = 100000
 
+/// Retries for a round trip whose first attempt never reached the server.
+/// Measured 2026-10-22: two of three attempts died during the write (EPIPE in
+/// 1–3ms, RST from the listener) and the app never saw them at all.
+const REQUEST_RETRIES = 2
+
+/// A request that has not even been written within this window is abandoned
+/// and retried: the socket runtime here sometimes accepts a connection and
+/// then never fires `connect`.
+const HANDSHAKE_TIMEOUT_MS = 2000
+
 /// A round trip that must carry an answer back. Unlike `send`, this one cannot
 /// half-close: the server would have nobody left to reply to (measured — a
 /// Node client reads our reply 0–2 times in 10 after `end()`, while a Python
@@ -132,51 +142,79 @@ const PERMISSION_WAIT_MS = 100000
 function request(
   action: string,
   payload: Record<string, unknown>,
-  timeoutMs: number
+  timeoutMs: number,
+  attempt = 0
 ): Promise<any | null> {
   return new Promise((resolve) => {
     let settled = false
     let buffer = ""
     let socket: ReturnType<typeof connect> | null = null
+    // Only a request that never left this process may be retried. Once the
+    // write has flushed, the server may already be holding a card for it, and
+    // a second attempt would either double the block or draw a second card.
+    let reachedServer = false
 
-    const done = (value: any | null) => {
+    const done = (value: any | null, detail: string, retriable = false) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(handshake)
       try {
         socket?.destroy()
       } catch {
         // Already gone.
       }
+      if (value === null && retriable && !reachedServer && attempt < REQUEST_RETRIES) {
+        const delay = RETRY_DELAY_MS[attempt] ?? 600
+        diag(`request ${action} retry ${attempt + 1} in ${delay}ms ${detail}`)
+        setTimeout(() => {
+          void request(action, payload, timeoutMs, attempt + 1).then(resolve)
+        }, delay)
+        return
+      }
       resolve(value)
     }
 
+    // A timeout is final: the server almost certainly has the request and is
+    // waiting for the user. Retrying here is what turned a 100s stall into
+    // 200s on 2026-10-22.
     const timer = setTimeout(() => {
       diag(`request ${action} -> timeout after ${timeoutMs}ms`)
-      done(null)
+      done(null, "timeout")
     }, timeoutMs)
+
+    // The socket runtime in CodeArts sometimes accepts a connection and then
+    // never emits `connect`, so nothing is ever written and the app sits in
+    // recv until we give up (measured 2026-10-22, one of three attempts).
+    const handshake = setTimeout(() => {
+      if (settled || reachedServer) return
+      diag(`request ${action} -> no handshake in ${HANDSHAKE_TIMEOUT_MS}ms`)
+      done(null, "no-handshake", true)
+    }, HANDSHAKE_TIMEOUT_MS)
 
     try {
       socket = connect({ path: SOCKET_PATH, allowHalfOpen: true })
       socket.on("connect", () => {
-        socket!.write(`${action} ${process.pid}\n` + JSON.stringify(payload))
+        socket!.write(`${action} ${process.pid}\n` + JSON.stringify(payload), () => {
+          reachedServer = true
+        })
       })
       socket.on("data", (chunk) => {
         buffer += chunk.toString()
         try {
-          done(JSON.parse(buffer))
+          done(JSON.parse(buffer), "replied")
         } catch {
           // Body not complete yet — keep reading.
         }
       })
       socket.on("error", (e: any) => {
         diag(`request ${action} -> fail ${e?.code ?? ""}`)
-        done(null)
+        done(null, e?.code ?? "error", true)
       })
-      socket.on("close", () => done(null))
+      socket.on("close", () => done(null, "close", true))
     } catch (e: any) {
       diag(`request ${action} -> throw ${e?.message ?? ""}`)
-      done(null)
+      done(null, "throw", true)
     }
   })
 }
@@ -249,12 +287,16 @@ export default {
       // an unanswered card must never turn into an approval.
       "permission.ask": async (input: any, output: any) => {
         const started = Date.now()
+        // TEMPORARY: the hook's input shape is only partly documented (the
+        // investigation could not read `tool`). Keep one line of it until the
+        // card shows a real tool name.
+        diag(`permission.ask input=${JSON.stringify(input).slice(0, 400)}`)
         try {
           const reply = await request(
             "permission-ca",
             {
               session_id: sessionId ?? input?.sessionID ?? "",
-              tool: input?.tool ?? "",
+              tool: typeof input?.tool === "string" ? input.tool : (input?.tool?.name ?? ""),
               permission: input?.permission ?? "",
               patterns: Array.isArray(input?.patterns) ? input.patterns : [],
               cwd: directory,
