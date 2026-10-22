@@ -147,6 +147,7 @@ final class HookServerSocket {
             // whole app.
             var one: Int32 = 1
             _ = setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            islandTrace("conn-accept", "fd=\(clientFd)")
             handleClient(fd: clientFd)
         }
     }
@@ -190,7 +191,18 @@ final class HookServerSocket {
                     guard let base = raw.baseAddress else { return }
                     while sent < body.count {
                         let n = Darwin.send(fd, base.advanced(by: sent), body.count - sent, 0)
-                        if n <= 0 { break }
+                        if n <= 0 {
+                            // Previously silent. A failed reply is the one
+                            // place a broken peer becomes visible to us, so
+                            // name the errno and the descriptor kind.
+                            let code = errno
+                            islandTrace(
+                                "send-failed",
+                                "action=\(action) fd=\(fd) kind=\(HookServerSocket.kind(of: fd))"
+                                + " errno=\(code) sent=\(sent)/\(body.count)"
+                            )
+                            break
+                        }
                         sent += n
                     }
                 }
@@ -223,8 +235,22 @@ final class HookServerSocket {
             // access stays serialized.
             self?.queue.async {
                 self?.handler?(action, payload, peer, reply)
+                islandTrace("conn-handled", "action=\(action) fd=\(fd)")
             }
         }
+    }
+
+    /// File type of a descriptor, for the `send-failed` trace line. When a
+    /// write fails the errno alone does not say *what* we were writing to.
+    private static func kind(of fd: Int32) -> String {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return "unknown" }
+        let form = info.st_mode & mode_t(S_IFMT)
+        if form == mode_t(S_IFSOCK) { return "socket" }
+        if form == mode_t(S_IFIFO) { return "fifo" }
+        if form == mode_t(S_IFREG) { return "file" }
+        if form == mode_t(S_IFCHR) { return "char" }
+        return "other"
     }
 
     enum SocketError: Error {

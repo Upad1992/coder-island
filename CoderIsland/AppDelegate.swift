@@ -1,5 +1,81 @@
 import AppKit
+import Darwin
 import SwiftUI
+
+// MARK: - Lifecycle trace
+
+/// Append-only record of process lifecycle events at
+/// `~/Library/Logs/CoderIsland/lifecycle.log`: launch, socket activity,
+/// sweep ticks, termination.
+///
+/// `debugLog()` writes to os_log, which `log show` routinely misses
+/// (AGENTS.md §7.1 item 3). A resident service needs a file that is still
+/// readable after the process is gone — that is the whole point of this one.
+///
+/// File-scope rather than a type member because `HookServerSocket` calls it
+/// too, and the Xcode project is hand-maintained — adding a source file is
+/// not free.
+let lifecycleLogURL: URL = FileManager.default
+    .homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/CoderIsland", isDirectory: true)
+    .appendingPathComponent("lifecycle.log")
+
+private let lifecycleTraceQueue = DispatchQueue(label: "com.coderisland.lifecycle-trace")
+
+/// Kept open for the life of the process. Opening/closing a `FileHandle` per
+/// line cost enough to throttle `acceptPending` (measured: 5.5 accepts/s under
+/// a 200-connection burst, with the listener backlog overflowing), and the hook
+/// helper blocks on our reply — a slow accept is a stalled agent. `O_APPEND`
+/// makes each write atomic, so no seek and no handle churn.
+private var lifecycleTraceFD: Int32 = -1
+
+func islandTrace(_ event: String, _ detail: String = "") {
+    let stamp = AgentManager.iso8601TraceFormatter.string(from: Date())
+    let line = detail.isEmpty ? "\(stamp) \(event)\n" : "\(stamp) \(event) \(detail)\n"
+    guard let data = line.data(using: .utf8) else { return }
+    lifecycleTraceQueue.sync {
+        if lifecycleTraceFD < 0 {
+            _ = try? FileManager.default.createDirectory(
+                at: lifecycleLogURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            lifecycleTraceFD = open(lifecycleLogURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        }
+        guard lifecycleTraceFD >= 0 else { return }
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            _ = write(lifecycleTraceFD, base, raw.count)
+        }
+    }
+}
+
+// MARK: - SIGPIPE guard
+
+/// Pre-opened descriptor the handler writes to. A signal handler cannot
+/// allocate or take a lock, so everything it needs is prepared at install time.
+private var sigpipeTraceFD: Int32 = -1
+private var sigpipeFrames: UnsafeMutablePointer<UnsafeMutableRawPointer?>?
+
+/// First SIGPIPE is captured with a backtrace and then disarmed.
+///
+/// The writer could not be identified statically: every accepted socket
+/// already carries `SO_NOSIGPIPE` and the app has no other socket or pipe
+/// writes, yet launchd recorded three deaths as `exited due to SIGPIPE |
+/// sent by Coder Island[pid]`. So let the kernel name the caller. After the
+/// handler returns, the disposition is SIG_IGN and the interrupted write
+/// fails with EPIPE instead of terminating the process.
+private func handleSIGPIPE(_ signalNumber: Int32) {
+    let note: StaticString = "SIGPIPE caught — backtrace below, switching to SIG_IGN\n"
+    note.withUTF8Buffer { buffer in
+        guard sigpipeTraceFD >= 0 else { return }
+        _ = write(sigpipeTraceFD, buffer.baseAddress, buffer.count)
+    }
+    if let frames = sigpipeFrames, sigpipeTraceFD >= 0 {
+        let depth = backtrace(frames, 32)
+        backtrace_symbols_fd(frames, depth, sigpipeTraceFD)
+    }
+    signal(SIGPIPE, SIG_IGN)
+}
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var islandWindow: NotchWindow?
@@ -7,6 +83,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installProcessGuards()
+
         // Register default values for any UserDefaults key that
         // non-View code reads — `@AppStorage("foo") = true` only
         // affects the SwiftUI binding's initial value, not the
@@ -58,6 +136,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         UsageManager.shared.start()
 
         SoundManager.shared.playAppStarted()
+    }
+
+    /// Runs before anything else in the launch path.
+    ///
+    /// A write to a peer that already hung up must not kill the process. The
+    /// guard is armed here and disarmed by the handler itself after one
+    /// capture, so exactly one backtrace is recorded and every later write
+    /// fails softly with EPIPE.
+    private func installProcessGuards() {
+        let dir = lifecycleLogURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        sigpipeTraceFD = open(lifecycleLogURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        sigpipeFrames = .allocate(capacity: 32)
+        _ = signal(SIGPIPE, handleSIGPIPE)
+
+        let executable = Bundle.main.executablePath ?? "unknown"
+        let attributes = try? FileManager.default.attributesOfItem(atPath: executable)
+        let exeStamp = (attributes?[.modificationDate] as? Date)
+            .map { AgentManager.iso8601TraceFormatter.string(from: $0) } ?? "unknown"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+        islandTrace(
+            "launch",
+            "pid=\(getpid()) ppid=\(getppid()) build=\(build) exe-mtime=\(exeStamp) trace-fd=\(sigpipeTraceFD)"
+        )
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        islandTrace("will-terminate", "pid=\(getpid())")
     }
 
     private func showIsland() {

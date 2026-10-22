@@ -831,6 +831,12 @@ class HookServer {
     }
 
     private func sweepPendingRequests() {
+        // The 10s tick is the cheapest proof the process is still alive and
+        // this queue is not wedged. Four of seven historical exits left no
+        // launchd reason at all; a gap between sweep-begin and sweep-end is
+        // the only evidence such an exit can produce.
+        islandTrace("sweep-begin", "pending=\(pendingRequests.count) notices=\(noticeCards.count)")
+
         // A dead peer means nobody can answer *through us*. For a permission
         // request that is decisive — our socket is the only channel. For a
         // question it is not: the CLI renders its own question UI, which can
@@ -864,6 +870,8 @@ class HookServer {
                 self?.onRequestExpired?(id)
             }
         }
+
+        islandTrace("sweep-end", "pending=\(pendingRequests.count)")
     }
 
     // MARK: - Helpers
