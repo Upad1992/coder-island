@@ -140,16 +140,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Runs before anything else in the launch path.
     ///
-    /// A write to a peer that already hung up must not kill the process. The
-    /// guard is armed here and disarmed by the handler itself after one
-    /// capture, so exactly one backtrace is recorded and every later write
-    /// fails softly with EPIPE.
+    /// Two things must be true for a resident notification server: a write to
+    /// a peer that already hung up must not kill the process, and the system
+    /// must not reap it for having no windows. The SIGPIPE guard is armed here
+    /// and disarmed by the handler itself after one capture, so exactly one
+    /// backtrace is recorded and every later write fails softly with EPIPE.
     private func installProcessGuards() {
         let dir = lifecycleLogURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         sigpipeTraceFD = open(lifecycleLogURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
         sigpipeFrames = .allocate(capacity: 32)
         _ = signal(SIGPIPE, handleSIGPIPE)
+
+        // Returns Void, so the trace line is the only record that it ran.
+        ProcessInfo.processInfo.disableAutomaticTermination("notch notification server")
 
         let executable = Bundle.main.executablePath ?? "unknown"
         let attributes = try? FileManager.default.attributesOfItem(atPath: executable)
@@ -160,6 +164,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             "launch",
             "pid=\(getpid()) ppid=\(getppid()) build=\(build) exe-mtime=\(exeStamp) trace-fd=\(sigpipeTraceFD)"
         )
+        islandTrace("automatic-termination-disabled", "reason=notch notification server")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
