@@ -34,32 +34,60 @@
 
 **还没解决的三个问题，按重要性排**：
 
-1. **Coder Island 反复退出（最要紧）**。对比很清楚：
+1. **Coder Island 反复退出（最要紧，且上一版的解释是错的）**。
 
-   | 实例 | 启动方式 | 存活 |
-   |---|---|---|
-   | 07:34 | 用户自己启动 | **5.5 小时** |
-   | 13:08 / 13:20 / 13:21 | 我用 `open -a` 从受限 shell 启动 | **约 6 分钟** |
-   | 13:36 | 用户自己启动 | 已撑过 2 分 44 秒（尚在观察） |
+   **已证伪**：上一版猜测「我用 `open -a` 启动 → 后台激活态 → 被 Automatic Termination 回收」。
+   用户自己启动的实例（pid 25974，13:36:05）同样只活了约 5 分钟，所以**与谁启动无关**。
 
-   系统日志线索：`[com.apple.AppKit:AutomaticTermination] Setting _kLSApplicationWouldBeTerminatedByTALKey=1`。
-   推论是我用 `open -a` 拉起的是后台激活态，被 macOS 的 Automatic Termination 回收。
-   **没有崩溃报告**，所以不是崩。⚠️ 这个推论**未证实**，新会话第一件事就是验它。
+   实测时间线（用户自己启动的那一次）：
+   ```
+   13:37:45  SessionReport ok
+   13:39:45  SessionReport ok     ← 与上一次相隔 120 秒
+   13:40:25  SessionReport ok
+             app 退出
+   13:43:35  beat 43 -> ENOENT    ← socket 文件都没了
+   ```
 
-2. **行会掉**。插件的 `setInterval` 跟 agent 主事件循环抢时间，实测两次心跳相隔 **170 秒**。
-   已把 TTL 从 35 秒放宽到 300 秒并把上报改成事件驱动 + 心跳双保险，**但还没验稳**。
-   注意：CodeArts 正在弹权限框时内核是阻塞的，定时器一样不跑。
+   **关键判据：ENOENT 而不是 ECONNREFUSED** —— socket 文件被 `unlink` 了，说明走的是
+   `HookServer.stop()`，即**干净退出，不是崩溃**（也没有崩溃报告）。
+
+   已排除 / 已查明的：
+   - `Info.plist` 只有 `LSUIElement = 1`，**没有** `NSSupportsAutomaticTermination`
+     （未开启则系统不该自动终止它）—— 但系统日志里确实出现过
+     `[com.apple.AppKit:AutomaticTermination] Setting _kLSApplicationWouldBeTerminatedByTALKey=1`，两者矛盾，需继续查
+   - 全仓唯一的退出路径是 `AppDelegate.swift:174-189` 的 `quitApp()`：一个
+     `NSAlert`（"Quit Coder Island?"），点了第一个按钮才 `NSApp.terminate(nil)`
+   - ⚠️ **最新一条待验证的假设**：`quitApp()` 里有 `NSApp.activate(ignoringOtherApps: true)`
+     紧跟 `alert.runModal()`。若这个弹窗在用户在 CodeArts TUI 里打字时弹出并抢到焦点，
+     后续按键可能落到默认按钮上导致退出。时间上吻合（app 死在用户操作终端期间）。
+     **这只是推测，一次误触也不能解释反复退出，新会话必须自己验证。**
+
+2. **行会掉，且进得慢**。插件的 `setInterval` 跟 agent 主事件循环抢时间：
+   实测心跳间隔从 10 秒被拉长到 **120~170 秒**，这解释了用户观察到的
+   「对话完之后停了一两分钟，它才会进入插件」。已把 TTL 从 35 秒放宽到 300 秒、
+   上报改成事件驱动 + 心跳双保险，**但没验稳**。
+   注意：CodeArts 弹权限框时内核是阻塞的，定时器同样不跑。
 
 3. **权限卡没做**。ADR 0008 的结论：事件式回写实测挂死，只剩阻塞式。
    好消息是阻塞式**不需要那个坏掉的 client API**，只需要 socket 往返——而往返已经证明是通的。
 
 ## 3. 下一步：先验「行能稳定留存」，再谈权限卡
 
-**第一步（本轮没做完，新会话一上来就该做）**：让用户**自己**启动 Coder Island
-（Spotlight / Dock / 双击，**不要用 `open -a`，也不要让 agent 去 kill / 启动它**），
-然后看 `/tmp/ci-probe-repo` 那个 CodeArts 会话的行能不能一直留着超过 5 分钟。
-判据看两处：`~/Library/Logs/CoderIsland/hook-ingress.log` 里 `SessionReport` 的间隔、
-`status-trace.log` 里 `session_appeared agent=codearts` 之后有没有被移除。
+**第一步（本轮没做完，新会话一上来就该做）：查清 Coder Island 为什么干净退出。**
+
+这是当前唯一的阻塞项——app 活不过 5 分钟，后面所有验收都无从谈起。已查明的三条线索摆在上面 §2 第 1 条，
+其中「`quitApp()` 弹窗抢焦点被误触」是最新推测，**未验证**。建议的排查顺序：
+
+1. 确认退出时到底有没有弹过那个 `NSAlert`：查 `~/Library/Logs/CoderIsland/` 与
+   `log show --predicate 'process == "Coder Island"'` 里退出前后有没有 AppKit 弹窗痕迹
+2. 排除 Automatic Termination：在 `AppDelegate` 里加
+   `ProcessInfo.processInfo.disableAutomaticTermination("notch notification server")` 再验一次
+   —— 无论是不是它，一个常驻通知服务本来就该关掉这个
+3. 如果前两条都不是，在 `applicationWillTerminate` 里加一行 trace，把退出原因写进
+   `status-trace.log`，下次重启即可读到
+
+⚠️ 排查期间**不要**用 `open -a`、也不要让 agent 去 kill / 启动它，交给用户自己启动；
+重现一次退出后立刻看上面三个日志，别急着改代码。
 
 **第二步（行稳了才做）**：阻塞式就地批准。
 - 插件里加 `permission.ask`：发 `permission-ca`，阻塞读响应，把 `decision.behavior`
@@ -128,10 +156,12 @@ app 在跑的时候**不要**跑 `--run-parser-tests`。
      TTL 已放宽到 300 秒，但没验稳。
   C. 权限卡没做 —— ADR 0008 已定阻塞式路线。
 
-第一步（最重要，先做完这个再碰别的）：让用户自己启动 Coder Island（Spotlight / Dock，
-不要用 open -a，也不要 kill / 启动它），验证那个 CodeArts 会话行能不能稳定留存超过 5 分钟。
-判据是 hook-ingress.log 里 SessionReport 的间隔，以及 status-trace.log 里
-session_appeared agent=codearts 之后有没有被移除。
+第一步（最重要，先做完这个再碰别的）：查清 Coder Island 为什么每 5 分钟干净退出一次。
+已证伪「启动方式」这条解释（用户自己启动的也一样死）；已知是干净退出（ENOENT，socket 被 unlink，
+不是崩溃，无崩溃报告）；已排除 NSSupportsAutomaticTermination；全仓唯一退出路径是
+AppDelegate.swift:174-189 的 quitApp() 弹窗。详细线索与排查顺序见 HANDOFF §2 第 1 条与 §3。
+
+在 app 能稳定跑之前，不要动插件、不要动权限卡——app 活不过 5 分钟，什么都验不了。
 
 约束（都是踩过的坑）：
   - 不要 kill 任何进程，除非用 ps -o pid,ppid,lstart 核对过归属（AGENTS §7.1 第 18 条）
