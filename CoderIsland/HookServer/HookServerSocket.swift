@@ -165,6 +165,13 @@ final class HookServerSocket {
                 let n = recv(fd, buf, bufSize, 0)
                 if n > 0 {
                     data.append(buf, count: n)
+                    // One action is allowed to dispatch before EOF: CodeArts'
+                    // plugin cannot read our reply after it half-closes
+                    // (measured 0–2 times in 10), so it is invited to keep the
+                    // connection open. Every other action keeps the original
+                    // contract — wait for EOF — because that is what the Swift
+                    // helpers depend on.
+                    if HookServerSocket.hasCompletePermissionRequest(data) { break }
                 } else {
                     break
                 }
@@ -238,6 +245,22 @@ final class HookServerSocket {
                 islandTrace("conn-handled", "action=\(action) fd=\(fd)")
             }
         }
+    }
+
+    /// True when `data` already holds a `permission-ca` action line followed by
+    /// a complete JSON body — the only action permitted to dispatch before EOF.
+    ///
+    /// Deliberately narrow: nothing else is allowed to change the shared
+    /// "dispatch once the peer has finished writing" rule, because Claude Code
+    /// and CodeBuddy helpers rely on it and neither needs a half-dead socket.
+    private static func hasCompletePermissionRequest(_ data: Data) -> Bool {
+        guard let newline = data.firstIndex(of: 0x0A) else { return false }
+        let head = String(data: data[data.startIndex..<newline], encoding: .utf8) ?? ""
+        let action = head.split(separator: " ", maxSplits: 1).first.map(String.init) ?? head
+        guard action == "permission-ca" else { return false }
+        let body = Data(data[data.index(after: newline)...])
+        guard !body.isEmpty else { return false }
+        return (try? JSONSerialization.jsonObject(with: body)) != nil
     }
 
     /// File type of a descriptor, for the `send-failed` trace line. When a

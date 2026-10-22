@@ -62,6 +62,11 @@ struct PermissionBannerView: View {
         switch request.origin {
         case .codebuddy:
             return "Close this card — the prompt then appears in the terminal"
+        case .codeArts:
+            // The plugin is blocked on us; dropping the card without deciding
+            // means it keeps waiting until its own timeout, then CodeArts
+            // shows its prompt.
+            return "Close this card — CodeArts asks again once the wait ends"
         case .claude:
             return "Hide this card — the same prompt is still open in the terminal"
         }

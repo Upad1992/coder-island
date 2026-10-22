@@ -57,7 +57,7 @@ extension AgentType {
         case .codebuddy: return [.notify, .approve, .jump]
         case .codex: return [.notify, .jump]
         case .trae: return [.notify, .jump]
-        case .codeArts: return [.notify, .jump]
+        case .codeArts: return [.notify, .approve, .jump]
         }
     }
 }

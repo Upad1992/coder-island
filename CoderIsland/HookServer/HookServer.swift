@@ -111,7 +111,8 @@ class HookServer {
         // per platform (its `message` replaces the whole denial reason, while
         // Claude appends to a standard one). Everything else about the request
         // is byte-identical, so both actions share this branch.
-        let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy : .claude
+        let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy
+            : (action == "permission-ca" ? .codeArts : .claude)
 
         // The id of the tool call this request is about — the only key that
         // lets a later lifecycle event name *this* card instead of guessing
@@ -125,7 +126,8 @@ class HookServer {
         // instead of blocking until TTL. This is deliberately done here rather
         // than by uninstalling hooks — toggling stays instant and touches no
         // platform config file.
-        let carriesDecision = action == "permission" || action == "permission-cb" || action == "ask"
+        let carriesDecision = action == "permission" || action == "permission-cb"
+            || action == "permission-ca" || action == "ask"
         if carriesDecision,
            !AgentCapabilitySettings.isEnabled(.notify, for: origin.agentType) {
             debugLog("[HookServer] notify disabled for \(origin.agentType.rawValue), replying no decision")
@@ -202,6 +204,47 @@ class HookServer {
                 peer: peer
             )
 
+            DispatchQueue.main.async {
+                self.onPermissionRequest?(request)
+            }
+
+        case "permission-ca":
+            // CodeArts asks through the plugin's `permission.ask` hook, which
+            // blocks until we answer (docs/adr/0008). The payload carries no
+            // id — the hook is never given one — so this card can only end by
+            // a decision, a dead peer, or TTL.
+            let toolName = (json["tool"] as? String) ?? "CodeArts tool"
+            let permission = (json["permission"] as? String) ?? ""
+            let patterns = (json["patterns"] as? [String]) ?? []
+            HookServer.traceEventIngress(
+                eventName: "PermissionRequest",
+                sessionId: sessionId,
+                agentId: nil,
+                toolName: toolName,
+                pid: hookPid
+            )
+            let detail = ([permission] + patterns).filter { !$0.isEmpty }.joined(separator: " · ")
+            let request = PermissionRequest(
+                id: requestId,
+                sessionId: sessionId,
+                toolName: toolName,
+                description: detail.isEmpty ? toolName : detail,
+                toolInput: json,
+                cwd: (json["cwd"] as? String) ?? "",
+                allowSuggestion: nil,
+                origin: .codeArts
+            )
+            pendingRequests[requestId] = PendingRequest(
+                reply: reply,
+                type: .permission,
+                allowSuggestion: nil,
+                originalToolInput: nil,
+                createdAt: Date(),
+                sessionId: sessionId,
+                origin: .codeArts,
+                toolUseId: nil,
+                peer: peer
+            )
             DispatchQueue.main.async {
                 self.onPermissionRequest?(request)
             }
@@ -612,6 +655,17 @@ class HookServer {
         message: String = "",
         origin: PermissionOrigin = .claude
     ) -> String {
+        // CodeArts speaks opencode's vocabulary, not Claude's: its plugin reads
+        // `status` straight out of the reply and assigns it to the hook output
+        // (docs/adr/0008). Translating here keeps every platform's shape in one
+        // place instead of teaching the plugin to parse a Claude-specific body.
+        if origin == .codeArts {
+            switch decision {
+            case .allow, .allowAlways: return #"{"status":"allow"}"#
+            case .deny: return #"{"status":"deny"}"#
+            }
+        }
+
         var decisionObj: [String: Any] = [:]
         switch decision {
         case .allow:
@@ -637,17 +691,14 @@ class HookServer {
             // CodeBuddy replaces the whole denial reason with `message` and the
             // host then prefixes `Error: `, so a bare instruction reads as if
             // the tool itself failed. Claude appends our text to a standard
-            // "user denied" notice, so it must stay unwrapped.
-            switch origin {
-            case .claude:
-                decisionObj["message"] = text.isEmpty ? "Denied in Coder Island" : text
-            case .codebuddy:
-                // Phrased as an instruction, not a report: CodeBuddy surfaces
-                // this as a tool *error*, and a bare "the user said X" reads as
-                // a failure to explain rather than an instruction to follow.
+            // "user denied" notice, so it must stay unwrapped. (CodeArts never
+            // reaches here — it answered with its own status above.)
+            if origin == .codebuddy {
                 decisionObj["message"] = text.isEmpty
                     ? "The user denied this tool call. Do not retry it as-is."
                     : "The user denied this tool call. Do not retry it as-is. Instead, do this: \(text)"
+            } else {
+                decisionObj["message"] = text.isEmpty ? "Denied in Coder Island" : text
             }
         }
 
@@ -1099,6 +1150,7 @@ struct PermissionRequest: Identifiable {
 enum PermissionOrigin {
     case claude
     case codebuddy
+    case codeArts
 
     /// The platform a request came from, so capability switches can be read
     /// without every call site inventing its own mapping.
@@ -1106,6 +1158,7 @@ enum PermissionOrigin {
         switch self {
         case .claude: return .claudeCode
         case .codebuddy: return .codebuddy
+        case .codeArts: return .codeArts
         }
     }
 }

@@ -118,6 +118,69 @@ function send(
   })
 }
 
+/// How long CodeArts waits for the notch before it gives up and shows its own
+/// prompt. Chosen by the user, not derived: 100s is long enough to notice a
+/// card while busy elsewhere, short enough that a wedged tool call recovers.
+const PERMISSION_WAIT_MS = 100000
+
+/// A round trip that must carry an answer back. Unlike `send`, this one cannot
+/// half-close: the server would have nobody left to reply to (measured — a
+/// Node client reads our reply 0–2 times in 10 after `end()`, while a Python
+/// client gets 10 of 10). So the connection stays open and the server answers
+/// as soon as the body is complete (`HookServerSocket` dispatches early for
+/// this one action only).
+function request(
+  action: string,
+  payload: Record<string, unknown>,
+  timeoutMs: number
+): Promise<any | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    let buffer = ""
+    let socket: ReturnType<typeof connect> | null = null
+
+    const done = (value: any | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try {
+        socket?.destroy()
+      } catch {
+        // Already gone.
+      }
+      resolve(value)
+    }
+
+    const timer = setTimeout(() => {
+      diag(`request ${action} -> timeout after ${timeoutMs}ms`)
+      done(null)
+    }, timeoutMs)
+
+    try {
+      socket = connect({ path: SOCKET_PATH, allowHalfOpen: true })
+      socket.on("connect", () => {
+        socket!.write(`${action} ${process.pid}\n` + JSON.stringify(payload))
+      })
+      socket.on("data", (chunk) => {
+        buffer += chunk.toString()
+        try {
+          done(JSON.parse(buffer))
+        } catch {
+          // Body not complete yet — keep reading.
+        }
+      })
+      socket.on("error", (e: any) => {
+        diag(`request ${action} -> fail ${e?.code ?? ""}`)
+        done(null)
+      })
+      socket.on("close", () => done(null))
+    } catch (e: any) {
+      diag(`request ${action} -> throw ${e?.message ?? ""}`)
+      done(null)
+    }
+  })
+}
+
 /// Throttled so a burst of `message.part.delta` cannot turn into a burst of
 /// connections. The heartbeat passes `force` to punch through the throttle.
 async function announce(force = false): Promise<void> {
@@ -176,6 +239,33 @@ export default {
           }
         } catch (e: any) {
           diag(`event threw ${e?.message ?? ""}`)
+        }
+      },
+
+      // CodeArts blocks the whole tool call until this resolves (ADR 0008), so
+      // every path here is bounded by PERMISSION_WAIT_MS. Anything uncertain
+      // leaves the output untouched: `{status:"ask"}` is the kernel's own
+      // default and means "show the TUI prompt", which is the safe fallback —
+      // an unanswered card must never turn into an approval.
+      "permission.ask": async (input: any, output: any) => {
+        const started = Date.now()
+        try {
+          const reply = await request(
+            "permission-ca",
+            {
+              session_id: sessionId ?? input?.sessionID ?? "",
+              tool: input?.tool ?? "",
+              permission: input?.permission ?? "",
+              patterns: Array.isArray(input?.patterns) ? input.patterns : [],
+              cwd: directory,
+            },
+            PERMISSION_WAIT_MS
+          )
+          if (reply?.status === "allow") output.status = "allow"
+          else if (reply?.status === "deny") output.status = "deny"
+          diag(`permission.ask -> ${output?.status} in ${Date.now() - started}ms`)
+        } catch (e: any) {
+          diag(`permission.ask threw ${e?.message ?? ""}`)
         }
       },
     }
