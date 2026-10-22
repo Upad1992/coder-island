@@ -58,9 +58,16 @@ class AgentManager: ObservableObject {
     /// Keyed by session id; entries go away when the plugin stops reporting,
     /// which is exactly when CodeArts exits.
     private var codeArtsSessions: [String: CodeArtsSessionReport] = [:]
-    /// A plugin that stops heartbeating is a CodeArts that quit. Three missed
-    /// beats at the plugin's 10s interval is comfortably more than jitter.
-    private static let codeArtsReportTTL: TimeInterval = 35
+    /// Guards `codeArtsSessions`. It is written from the socket callback on the
+    /// main queue and read (and pruned) from the scan's background queue, so
+    /// touching the dictionary from both without a lock is a data race.
+    private let codeArtsRegistryQueue = DispatchQueue(label: "com.coderisland.codeArtsRegistry")
+    /// Generous on purpose. The plugin's heartbeat shares the agent's event
+    /// loop, so a heavy TUI render can delay it by minutes — measured at 170s
+    /// between two beats. Expiry is only a backstop: whether CodeArts is still
+    /// alive is decided by the pid check in `scanCodeArtsSessions`, which
+    /// catches a quit within one scan interval.
+    private static let codeArtsReportTTL: TimeInterval = 300
 
     private struct CodeArtsSessionReport {
         let pid: Int32
@@ -1429,10 +1436,13 @@ class AgentManager: ObservableObject {
     /// because it is driven by a socket callback, not by the scan pass.
     func registerCodeArtsSession(sessionId: String, pid: Int32, cwd: String?) {
         guard !sessionId.isEmpty, sessionId != "unknown", pid > 0 else { return }
-        let isNew = codeArtsSessions[sessionId] == nil
-        codeArtsSessions[sessionId] = CodeArtsSessionReport(
-            pid: pid, cwd: cwd, reportedAt: Date()
-        )
+        let isNew = codeArtsRegistryQueue.sync { () -> Bool in
+            let fresh = codeArtsSessions[sessionId] == nil
+            codeArtsSessions[sessionId] = CodeArtsSessionReport(
+                pid: pid, cwd: cwd, reportedAt: Date()
+            )
+            return fresh
+        }
         if isNew {
             debugLog("[CodeArts] session appeared id=\(sessionId) pid=\(pid)")
             // The scan runs on its own timer; nudge it so the row shows up now
@@ -1444,11 +1454,14 @@ class AgentManager: ObservableObject {
     }
 
     private func scanCodeArtsSessions() -> [AgentSession] {
-        let cutoff = Date().addingTimeInterval(-AgentManager.codeArtsReportTTL)
-        codeArtsSessions = codeArtsSessions.filter { $0.value.reportedAt >= cutoff }
+        let snapshot = codeArtsRegistryQueue.sync { () -> [String: CodeArtsSessionReport] in
+            let cutoff = Date().addingTimeInterval(-AgentManager.codeArtsReportTTL)
+            codeArtsSessions = codeArtsSessions.filter { $0.value.reportedAt >= cutoff }
+            return codeArtsSessions
+        }
 
         var sessions: [AgentSession] = []
-        for (sessionId, report) in codeArtsSessions {
+        for (sessionId, report) in snapshot {
             // A stale beat can outlive the process by a few seconds, so the pid
             // check keeps a CodeArts that already quit from leaving a row behind.
             guard Self.isProcessRunning(pid: report.pid) else { continue }

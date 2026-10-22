@@ -42,6 +42,7 @@
 		A10000230000000000000001 /* SoundPackStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000230000000000000002; };
 		A10000240000000000000001 /* SoundPackPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000002; };
 		A10000250000000000000001 /* SoundPacks in Resources */ = {isa = PBXBuildFile; fileRef = A20000250000000000000002; };
+		A1000026000000000000001 /* coder-island.ts in Resources */ = {isa = PBXBuildFile; fileRef = A2000026000000000000002; };
 		A10000260000000000000001 /* SoundCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000002; };
 		A10000270000000000000001 /* PixelEffectOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000270000000000000002; };
 		A10000280000000000000001 /* SettingsFileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000280000000000000001; };
@@ -88,6 +89,7 @@
 		A20000230000000000000002 /* SoundPackStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPackStore.swift; sourceTree = "<group>"; };
 		A20000240000000000000002 /* SoundPackPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPackPlayer.swift; sourceTree = "<group>"; };
 		A20000250000000000000002 /* SoundPacks */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SoundPacks; path = Resources/SoundPacks; sourceTree = "<group>"; };
+		A2000026000000000000002 /* coder-island.ts */ = {isa = PBXFileReference; lastKnownFileType = text; name = coder-island.ts; path = Resources/coder-island.ts; sourceTree = "<group>"; };
 		A20000260000000000000002 /* SoundCategory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundCategory.swift; sourceTree = "<group>"; };
 		A20000270000000000000002 /* PixelEffectOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelEffectOverlay.swift; sourceTree = "<group>"; };
 		A20000280000000000000001 /* SettingsFileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFileStore.swift; sourceTree = "<group>"; };
@@ -145,6 +147,7 @@
 				A200000C0000000000000001 /* Assets.xcassets */,
 				A40000090000000000000001 /* sounds */,
 				A20000250000000000000002 /* SoundPacks */,
+				A2000026000000000000002 /* coder-island.ts */,
 				A40000030000000000000001 /* Window */,
 				A40000040000000000000001 /* Views */,
 				A40000050000000000000001 /* Agents */,
@@ -368,6 +371,7 @@
 				A10000140000000000000001 /* mario_complete.mp3 in Resources */,
 				A100001D0000000000000001 /* mario_start.mp3 in Resources */,
 				A10000250000000000000001 /* SoundPacks in Resources */,
+				A1000026000000000000001 /* coder-island.ts in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
