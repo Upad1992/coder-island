@@ -202,6 +202,7 @@ look for instead of guessing — and check the ingress log before concluding "it
 | `HANDOFF.md` | Current position + next step only. Rewritten from scratch every session. |
 | `CONTEXT.md` | Domain glossary — the canonical name for each concept (TTL vs hook timeout, jump back vs degrade). |
 | `docs/adr/` | Decisions that deviate from the obvious path, with reasons. |
+| `docs/known-gaps.md` | Current product gaps — why each is intentionally unfixed. Not a trap list, not a decision log. |
 | `CoderIsland/` | App source code (`Agents/`, `HookServer/`, `Views/`, `Window/`, `Usage/`, `Audio/`) |
 | `CoderIsland.xcodeproj/` | The actual Xcode project (edit here). No `project.yml` exists. |
 | `BUILD.md` | Build instructions (self-signed cert, build, run) |
