@@ -201,11 +201,15 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 13. **同一批工具调用是串行的**（2026-10-22 实测）：`touch` + `git status` 同批发出，`touch` 被卡挡住的 99 秒里
     `git status` 一次 `PostToolUse` 都没有，作答后两者才顺序完成。**别把「两条 `PostToolUse` 同一秒」当并行证据**
     ——日志只到秒。
-14. **嵌套/无头 `codebuddy` 的三个坑**（2026-10-22 实测）：
+14. **嵌套/无头 `codebuddy` 的两个坑**（2026-10-22 实测）：
     - `-p` 模式**不询问权限**，直接 deny，日志里没有 `PermissionRequest`（模型原话「non-interactive mode 无法提示授权」）
     - 嵌套交互式实例必须显式 `--port`，否则与父会话的固定端口冲突（`Failed to start server. Is port … in use?`）
-    - 用 `timeout` 包 `codebuddy -p` 会**留下孤儿进程**：本次留下 pid 3863，之后自行继续读写文件并反复弹权限卡，
-      用户点掉的其实是它的卡。收尾必须 `ps ax | grep codebuddy` 自查，别只看 `timeout` 的退出码。
+15. **不要凭「看起来像自己留下的孤儿」就杀 `codebuddy` 进程**（2026-10-22 教训，代价是杀了用户的任务）：
+    当时把 pid 3863 当成 `-p` 试验的残留杀掉，实际上是用户在 `~/Workspace/Github/TyporaLinux` 的
+    活跃会话（`01a16102-0b9a-7f9d-ab99-4ed4663851a1`），其 transcript 恰好在被杀那一刻停止。
+    两个当时就摆在眼前、被我忽略的判据：**启动时间 08:26:29 早于我的试验 08:28:45**、**父进程是用户
+    10-21 19:25 起的交互 zsh**（不是 Bash 工具起的临时 shell）。
+    规则：kill 之前先 `ps -o pid,ppid,lstart` 核对启动时间与父进程；对不上就**问**，不要靠叙事自洽。
 
 ## 8. 下一步：任务队列
 
