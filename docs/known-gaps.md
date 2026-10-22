@@ -28,20 +28,17 @@
 
 - **`TODO(codearts)` 共 7 处**：暂借 CodeBuddy 的像素角色并染蓝（列与行两处配色），
   等定稿配色后再换专用角色。与 Trae 同一个套路，不新增第三种占位机制。
-- **跳回没有验证过**：`scanCodeArtsSessions` 已经用 `detectTerminalForProcess(pid:)`，
-  `jumpToTerminal()` 只读 pid，iTerm2 按代码推应该能直接跳，但没有人实际验过。
-  Warp / Ghostty / Terminal 靠「往 tty 写 OSC 标题再由 AX 读」，TUI 会覆盖标题，本轮不接。
-- **阻塞式权限卡还没有做**：`permission-ca`、`PermissionOrigin.codeArts`、`capabilities.approve`
-  都未接线，CodeArts 的权限请求目前仍然只走它自己的 TUI 弹窗。路线与代价见 `docs/adr/0008`。
+- **Warp / Ghostty / Terminal 的跳回没接**：这三家靠「往 tty 写 OSC 标题再由 AX 读」，
+  TUI 会覆盖标题。iTerm2 走 AppleScript，2026-10-22 实测能跳到正确标签页。
+- **默认配置下几乎每个工具调用都出卡**：`codearts_cli.json` 没有 permission 规则时，
+  `read` / `glob` 这类读操作也会问（实测一轮任务连出 8 张卡）。卡量远大于 Claude，
+  是配 allow 规则还是留给用户自己调，尚未决定。
+- **回合结束后的记忆写入仍会出卡**：CodeArts 在 `~/.codeartsdoer/memory/<会话目录>/`
+  下写记忆文件，对工具层是项目目录外的 `write`，于是「任务已经做完」之后还会再要一次权限，
+  容易被当成新任务。
 
 ## 跨平台
 
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 取数组 `.first`。CodeBuddy 上因串行
   可能永远触发不了；Claude 是否并行仍未验，别按「已确认」对待。
 - **`ask` 动作曾被误判为「平台串台」**：2026-10-22 已查明是合成请求，判据见 AGENTS §7.1 第 19 条。
-
-## UI
-
-- **控制菜单展开时会盖住下面的行**（2026-10-22 截图观察）：从面板菜单点 `Settings…` 时，菜单与
-  行内容重叠、标题被截断。修之前先复现确认是层级（z-order）还是布局问题——截图只能证明「看起来
-  重叠」，不能证明原因。等下一次 UI 打磨一起处理。

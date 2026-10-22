@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-10-22 夜，P3 CodeArts 主体完成）
+# 交接说明（截至 2026-10-22 夜，P3 CodeArts 四层验收完成）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
 不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 20 条」）。需求见 `SRS.md`，
@@ -7,59 +7,52 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`；HEAD 用 `git log -1` 查（本文件自己也是提交）
-- 本轮 11 个提交，从旧到新：
-  `00607a2` SIGPIPE 兜底 · `9debb06` 关闭自动终止 · `e888c5b` ADR 0009/术语 ·
-  `e7d0edd` 行增删日志 · `1cdfcc2` 上报重试 · `baa55c3` ADR 0010 ·
-  `af9689f` 阻塞式就地批准 · `7a77779` 握手超时重试 · `12691ef` 文档更正 ·
-  `c66faac` 设置页安装入口 · `916d2fa` 已知缺口
+- 分支 `feat/multi-agent-notch`；HEAD `1f645d9`（本文件自己也是提交）
+- 本轮共 15 个提交，从 `00607a2`（SIGPIPE 兜底）起算
 - 回归 **56/56**；`BUILD SUCCEEDED`
 - **未 push、未打 tag、未合入 `stable`**
+- 已安装 app = 当前 HEAD 的 Debug 构建（20:54 启动，运行时 pid 会变，用 `pgrep -x "Coder Island"` 查）；
+  `~/.codeartsdoer/plugins/coder-island.ts` 与 bundle 内那份 hash 一致（`6fbb27bb…`）
 - 工作区只剩两样：`.claude/settings.local.json`（工具自动写，别提交）、
-  `scripts/probe-codearts.sh`（刻意未跟踪，内含会卡死 CodeArts 的裸 await，见 §5）
-- 已安装的 app = 当前 HEAD 的 Debug 构建；`~/.codeartsdoer/plugins/coder-island.ts`
-  与 bundle 内那份 hash 一致（`6fbb27bb…`）
+  `scripts/probe-codearts.sh`（刻意未跟踪，内含会卡死 CodeArts 的裸 await）
 
 ## 2. 这一轮解决了什么
 
-**A. 反复退出 —— 已定性并兜底。** 不是「干净退出」，是三次 `exited due to SIGPIPE`，
-backtrace 指向 `HookServer.handleRequest` 的 reply 闭包。现在启动时装一次性 handler：
-抓一次调用栈写进 `lifecycle.log`，随后转 `SIG_IGN`。实测 15 分钟无退出、101 次 sweep 无缺口。
-决策与被否掉的方案见 `docs/adr/0009`。
+**上一轮（A–D）**：SIGPIPE 兜底、插件上报重试、阻塞式就地批准、设置页安装/卸载。
+决策见 `docs/adr/0009`、`docs/adr/0010`，实测细节见 `docs/codearts-investigation.md §9`。
 
-**B. 会话行使慢/会掉 —— 主因是传输，不是 TTL。**
-插件 `connect` 会成串被拒（`ECONNREFUSED`，最坏连续 17 次）。加重试后：
-启动到行出现从 **3 分 01 秒 → 10–27 秒**；8 分钟静置不掉行；退出 CodeArts 后
-`row-remove reason=pid-gone`，无僵尸行。**TTL 与存活判据都没有改**——实测不支持
-原来「TTL 误杀活会话」的假设。细节见 `docs/adr/0010`。
+**本轮把「已实现但未验」的四件全部验完**，完整证据在 `docs/codearts-investigation.md §10`：
 
-**C. 阻塞式就地批准 —— 通了。** 允许 / 拒绝都实测通过（多次），一次由握手超时重试救回。
-三个 socket 怪癖与对策写在 `docs/codearts-investigation.md §9`。代价：卡片只有允许/拒绝，
-没有「始终允许」；且无法按 `tool_use_id` 精确回收。
+1. **100 秒超时退回 TUI —— 通过。** 真实 `edit` 请求全程不点卡：`timeout after 100000ms`
+   → `permission.ask -> ask in 102213ms` → TUI 自弹 → `Retire … peer-gone age=107s`，
+   超时之后零重试。102 秒的差额来自握手失败那 2 秒，符合预期。
+2. **设置页 `outdated` —— 通过，但先修了一个缺陷。** 首次验证失败：hash 与 bundle 不同时，
+   重开设置页仍显示 `installed`。原因是设置窗口被强引用复用，行上的 `.onAppear` 只在首次挂载
+   触发。改成监听 `NSWindow.didBecomeKeyNotification` 后重开即显示 `outdated`，点 Install
+   后 hash 复原（`993a971`）。
+3. **跳回 iTerm2 —— 通过。** 同一窗口双标签、焦点先停在第 1 页，点刘海里那一行切到第 2 页的 TUI。
+4. **控制菜单遮挡 —— 已修（`1f645d9`）。** 实际是两个问题：底板 `0.92` 透明让行文字透出来
+   （看起来像重叠），以及菜单高度不计入展开高度导致底部被 `clipped()` 切掉。窗口层是红线
+   不能改，于是改为完全不透明底板 + 压缩行高（34→27pt、字号 13→12），菜单整体塞进最矮面板。
 
-**D. 设置页安装 / 卸载 —— 通了。** 状态按文件内容判定
-（`installed` / `not installed` / `outdated`）；卸载后目录为空，安装后 hash 与 bundle 一致。
+**顺带确认的行为**：一轮任务连出 10 张卡是正常的——`codearts_cli.json` 没有 permission 规则，
+`read` / `glob` 也要问；回合结束后 CodeArts 往 `~/.codeartsdoer/memory/` 写记忆同样要权限。
+两条都写进 `docs/known-gaps.md`。
 
 ## 3. 下一步（按优先级）
 
-1. **未验：CodeArts 的 100 秒超时退回 TUI。** 修复「超时后不再重试」之后没有实测过。
-   验法：触发一次权限，不点卡片，等 100 秒——CodeArts 应自己弹窗，我们的卡随后被
-   `peer-gone` 撤掉。注意实际等待是 `min(TTL 滑块, 100 秒)`：TTL 撤卡时回写 `{}`，
-   插件读到就立刻返回 `ask`。
-2. **未验：设置页的 `outdated` 状态。** 逻辑只有代码，没有人为制造过字节不一致。
-3. **未验：CodeArts 跳回。** `scanCodeArtsSessions` 已用 `detectTerminalForProcess(pid:)`，
-   iTerm2 按代码推应该能直接跳，没人试过。Warp / Ghostty / Terminal 靠 OSC 标题，TUI 会覆盖，本轮不接。
-4. **UI 缺陷**：控制菜单展开时会盖住行内容（`docs/known-gaps.md` 的 UI 一节）。
-   修之前先复现确认是层级还是布局。
-5. **可选**：把插件的 `PERMISSION_WAIT_MS` 接到 TTL 配置上。现在它写死 100 秒，
-   而 TTL 滑块 30–300 秒；两者是「取小值」的关系，不是同一个数。接的话建议复用
-   D 步的写入路径，别新增配置文件格式。
-6. **提问卡仍只读**：CodeArts 没有可用的作答 API（与 CodeBuddy 同）。
+1. **可选：把插件的 `PERMISSION_WAIT_MS` 接到 TTL 配置上。** 现在写死 100 秒，TTL 滑块
+   30–300 秒，两者是「取小」关系而不是同一个数。接的话复用设置页现有的写入路径，
+   别新增配置文件格式。
+2. **可选：减少卡量。** 给 `~/.codeartsdoer/codearts_cli.json` 配 allow 规则（例如放行
+   `read` / `glob`）——这是用户配置，不改代码；改前先看 `docs/known-gaps.md` 的取舍说明。
+3. **提问卡仍只读**：CodeArts 没有可用的作答 API（与 CodeBuddy 同）。
+4. **收口**：合入 `stable` + 打 tag 是用户的动作，agent 不做。
 
 ## 4. 别重复挖
 
-`docs/codearts-investigation.md` 是唯一考古入口。**§0 是被推翻的旧结论，§9 是实现后的实测**
-（含 `permission.ask` 的真实 input 形状：**没有 `tool` 字段**，工具名只能取 `permission`）。
+`docs/codearts-investigation.md` 是唯一考古入口。§0 是被推翻的旧结论，§9 是实现后实测，
+§10 是四层验收记录。**`permission.ask` 的 input 没有 `tool` 字段**，工具名只能取 `permission`。
 
 ## 5. 日志速查
 
@@ -68,37 +61,31 @@ backtrace 指向 `HookServer.handleRequest` 的 reply 闭包。现在启动时�
 | `~/Library/Logs/CoderIsland/lifecycle.log` | 进程与行生命周期：`launch` / `sweep-begin|end`（每 10 秒）/ `conn-accept|handled` / `row-add` / `row-remove reason=…` / `send-failed` / `SIGPIPE caught`（带调用栈） |
 | `~/Library/Logs/CoderIsland/hook-ingress.log` | 每条 action 一行；`SessionReport` / `PermissionRequest` / `Answer` / `Retire` |
 | `~/Library/Logs/CoderIsland/status-trace.log` | `session_appeared` / `status_changed`，按 `agent=codearts` 过滤 |
-| `/tmp/coder-island-codearts.log` | 插件自己的诊断（beat、send 结果、permission.ask 的 input）。**临时日志，稳定后要删掉这段** |
+| `/tmp/coder-island-codearts.log` | 插件自己的诊断（beat、send 结果、`permission.ask` 的 input、超时与重试）。**临时日志，稳定后要删掉这段** |
 
-两个坑：`status-trace.log` 里搜 `codearts` 有大量假阳性（本会话副标题含这个词），要按
-`agent=codearts` 搜；app 在跑时**不要**跑 `--run-parser-tests`（AGENTS §7.1 第 1 条）。
+时间戳是 **UTC**。两个坑：`status-trace.log` 里搜 `codearts` 有大量假阳性（本会话副标题含这个词），
+要按 `agent=codearts` 搜；app 在跑时**不要**跑 `--run-parser-tests`（AGENTS §7.1 第 1 条）。
 
 ## 6. 新会话提示词（可直接粘贴）
 
 ```
-新会话任务：继续 P3 —— CodeArts 接入的收尾验证，然后按 §3 的顺序推进。
+新会话任务：P3 CodeArts 的主体与验收都已完成，从 HANDOFF.md §3 的下一步接着做。
 
-先读 HANDOFF.md 全文（§2 是这一轮已完成的证据，§3 是下一步）。
+先读 HANDOFF.md 全文，再看 docs/known-gaps.md 的 CodeArts 一节。
 AGENTS.md 会自动注入，不用读。
 
-当前状态：A/B/C/D 四层全部落地，回归 56/56，11 个提交未 push。
-剩下的是「已实现但未验」的四件事，按顺序：
-  1. CodeArts 100 秒超时退回 TUI（最该先验）
-  2. 设置页 outdated 状态
-  3. CodeArts 跳回 iTerm2
-  4. known-gaps 里的控制菜单遮挡
+当前状态：四层（SIGPIPE / 上报重试 / 就地批准 / 设置页安装）全部落地并验完，
+回归 56/56，15 个提交未 push、未打 tag。
 
 红线（本轮踩过的，别再踩）：
   - 插件里任何 await 都必须有超时（AGENTS §7.1 第 20 条）；超时之后不得重试
   - 服务端只有 permission-ca 允许「JSON 完整即分发」，别把这个例外扩大到其他动作
-    —— CodeArts 是 OpenCode 血统，Claude/CodeBuddy 是 Claude 味，不强行统一
   - 不要 kill 任何进程，除非 ps -o pid,ppid,lstart 核对过归属（§7.1 第 18 条）
   - 不新建 .swift 文件；不动 NotchWindow.swift；不引第三方依赖；不引入 XCTest
   - app 正在跑时不要跑 --run-parser-tests
   - xcodebuild 重定向到文件再 grep BUILD SUCCEEDED；debugLog 走 os_log 不落文件
   - 改用户级配置前备份到 /tmp/codebuddy-backups/<时间戳>/；覆盖插件前先 cp 备份
   - 合成点击不可用，刘海面板对 AX 与程序化输入都不可见，交互验收只能靠人
-  - 造测试请求时 holder 必须挂后台任务，否则卡会被 peer-gone 立刻撤掉
   - 可以自己提交，但绝不 push、不打 tag、不 merge
   - 一步一确认：先复述任务与假设，列出要改的文件，等我明确确认再动手
 ```

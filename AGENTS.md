@@ -190,6 +190,12 @@ Do NOT test: UI views, AppleScript jump, window layer.
     trace the change under test leaves behind. If it is there, the observation is
     confounded, not contradictory. Same failure shape as reading `ENOENT` as `unlink`
     without checking whether the file still existed.
+23. **A `--run-parser-tests` instance can become the resident listener** (measured 2026-10-22):
+    the only running app was pid 86137, launched as `Coder Island --run-parser-tests` at
+    open time, still alive 30 minutes later, owning `hook.sock` and serving cards normally.
+    So the flag does not necessarily produce the "boots, tests, exits, leaves a dead socket"
+    shape in item 1 — check `ps -o command` before assuming the resident instance is a
+    normal launch.
 
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 

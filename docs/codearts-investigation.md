@@ -330,3 +330,47 @@ dump 到的真实 payload（`edit` 一次，截断）：
 - 卡片只有「允许 / 拒绝」，没有「始终允许」——钩子层不持久化。
 - 卡片无法按 `tool_use_id` 精确回收：input 里没有 id，只能靠决定、peer-gone 或 TTL。
 
+---
+
+## 10. 四层验收记录（2026-10-22）
+
+### 10.1 100 秒超时退回 TUI —— 通过
+
+一次真实 `edit` 权限请求，全程不点刘海。数字全部取自 `/tmp/coder-island-codearts.log`
+与 `~/Library/Logs/CoderIsland/hook-ingress.log`：
+
+| 时刻 (UTC) | 事件 |
+|---|---|
+| 12:37:03.432 | 插件进入 `permission.ask` |
+| 12:37:05.436 | 第一次连接 2 秒没握手 → 销毁重试（请求未写出，重试合法） |
+| 12:37:05.4 | 第二次送达，服务端 `conn-handled action=permission-ca` |
+| 12:38:45.644 | `request permission-ca -> timeout after 100000ms` |
+| 12:38:45.645 | `permission.ask -> ask in 102213ms`（output 保持内核默认 `ask`） |
+| 12:38:52 | `Retire … reason=peer-gone age=107s` |
+
+超时之后没有任何 `retry`。CodeArts 自己弹出编辑确认，允许后工具正常执行完。
+102213 ms 而非 100000 ms 的差额来自握手失败那 2 秒与 200 ms 重试延迟，符合预期。
+
+### 10.2 重复出卡不是 bug
+
+同一轮任务里共 10 条 `PermissionRequest`：`edit` → `edit` → `read` →
+`external_directory_read`×2 → `external_directory`×2 → `glob` → `read` →
+`external_directory` → `external_directory_write`。其中 8 条由用户从刘海直接允许
+（`Answer … decision=allow`，年龄 2–23 秒），其余两条都走满了 100 秒退回 TUI
+（第二条 `age=104s`）。根因是 `codearts_cli.json` 里没有 permission 规则，读操作也要问；
+以及回合结束后 CodeArts 会往 `~/.codeartsdoer/memory/<会话目录>/` 写记忆，那是一次项目外的
+`write`，照样要权限。两条都记进了 `docs/known-gaps.md`。
+
+### 10.3 跳回 iTerm2 —— 通过
+
+同一 iTerm2 窗口开两个标签，焦点先停在第 1 页的 shell，点刘海里 CodeArts 那一行，
+切到了第 2 页的 TUI。`detectTerminalForProcess(pid:)` 走父进程链，pid 是 CodeArts 自己。
+
+### 10.4 设置页状态 —— 通过（修过一次）
+
+首次验证失败：文件 hash 与 bundle 不同时，重开设置页仍显示 `installed`。原因是设置窗口被
+强引用复用，行上的 `.onAppear` 只在首次挂载时触发。改为监听
+`NSWindow.didBecomeKeyNotification` 后，重开即显示 `outdated`，点 Install 后 hash 复原
+（`6fbb27bb…`）。
+
+
