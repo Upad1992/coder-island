@@ -51,6 +51,23 @@ class AgentManager: ObservableObject {
     private static let codexDesktopStartupVisibilityGrace: TimeInterval = 8
     private static let codexDesktopRecentThreadWindow: TimeInterval = 20
 
+    /// Sessions announced by the CodeArts plugin. CodeArts keeps its sessions in
+    /// a SQLite database the agent itself writes, so there is no per-session file
+    /// for the scanners to poll — the plugin, which runs inside the agent
+    /// process, is the only source that knows a session exists.
+    /// Keyed by session id; entries go away when the plugin stops reporting,
+    /// which is exactly when CodeArts exits.
+    private var codeArtsSessions: [String: CodeArtsSessionReport] = [:]
+    /// A plugin that stops heartbeating is a CodeArts that quit. Three missed
+    /// beats at the plugin's 10s interval is comfortably more than jitter.
+    private static let codeArtsReportTTL: TimeInterval = 35
+
+    private struct CodeArtsSessionReport {
+        let pid: Int32
+        let cwd: String?
+        let reportedAt: Date
+    }
+
     func startMonitoring() {
         scanForSessions()
         rescheduleScanTimer(interval: 3.0)
@@ -206,10 +223,12 @@ class AgentManager: ObservableObject {
             // hasn't been flushed yet, and we'd otherwise transition
             // .running → .justFinished for stale data.
             session.lastUserPromptSubmitAt = Date()
-        case "Stop":
+        case "Stop", "session.idle":
             // Authoritative main-agent completion. Overrides the jsonl
             // end_turn fallback which has historically misfired on
             // sidechain subagent turns.
+            // `session.idle` is CodeArts' bus event for the same thing; the
+            // only lifecycle event its plugin relays today.
             session.status = .justFinished
             let marker = "hook-stop:\(sessionId):\(Date().timeIntervalSince1970)"
             session.completionMarker = marker
@@ -279,6 +298,12 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: traeSessions)
             activeIds.formUnion(traeSessions.map { $0.id })
 
+            // No filesystem source: rows come from the in-agent plugin's
+            // heartbeat, see `registerCodeArtsSession`.
+            let codeArtsSessions = self.scanCodeArtsSessions()
+            activeSessions.append(contentsOf: codeArtsSessions)
+            activeIds.formUnion(codeArtsSessions.map { $0.id })
+
             DispatchQueue.main.async {
                 for session in activeSessions {
                     session.completionMarker = self.stableCompletionMarker(for: session)
@@ -336,7 +361,13 @@ class AgentManager: ObservableObject {
                             // placeholder `.idle` must never overwrite a status
                             // a hook just derived — hooks are the only source
                             // of truth for this platform.
-                            if session.agentType == .codebuddy {
+                            // CodeBuddy and CodeArts have no transcript parser,
+                            // so the scan knows nothing beyond "this pid is
+                            // alive". Their placeholder `.idle` must never
+                            // overwrite a status a hook just derived — for
+                            // these two platforms the hook/plugin is the only
+                            // source of truth for status.
+                            if session.agentType == .codebuddy || session.agentType == .codeArts {
                                 return self.sessions[idx].status
                             }
                             // Trae has no hooks at all, so the snapshot watcher
@@ -409,7 +440,8 @@ class AgentManager: ObservableObject {
                         let s = self.sessions[idx]
                         if s.status != effectiveStatus { s.status = effectiveStatus }
                         if s.taskName != session.taskName { s.taskName = session.taskName }
-                        if session.agentType != .codebuddy, s.subtitle != session.subtitle {
+                        if session.agentType != .codebuddy && session.agentType != .codeArts,
+                           s.subtitle != session.subtitle {
                             s.subtitle = session.subtitle
                         }
                         if s.terminalApp != session.terminalApp { s.terminalApp = session.terminalApp }
@@ -1389,6 +1421,52 @@ class AgentManager: ObservableObject {
 
         let startedAt = (json["startedAt"] as? NSNumber)?.doubleValue ?? 0
         return CodeBuddySessionRecord(pid: pid, sessionId: sessionId, cwd: cwd, startedAt: startedAt)
+    }
+
+    // MARK: - CodeArts
+
+    /// Recorded by the CodeArts plugin's heartbeat. Runs on the main queue
+    /// because it is driven by a socket callback, not by the scan pass.
+    func registerCodeArtsSession(sessionId: String, pid: Int32, cwd: String?) {
+        guard !sessionId.isEmpty, sessionId != "unknown", pid > 0 else { return }
+        let isNew = codeArtsSessions[sessionId] == nil
+        codeArtsSessions[sessionId] = CodeArtsSessionReport(
+            pid: pid, cwd: cwd, reportedAt: Date()
+        )
+        if isNew {
+            debugLog("[CodeArts] session appeared id=\(sessionId) pid=\(pid)")
+            // The scan runs on its own timer; nudge it so the row shows up now
+            // instead of up to three seconds later.
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.scanForSessions()
+            }
+        }
+    }
+
+    private func scanCodeArtsSessions() -> [AgentSession] {
+        let cutoff = Date().addingTimeInterval(-AgentManager.codeArtsReportTTL)
+        codeArtsSessions = codeArtsSessions.filter { $0.value.reportedAt >= cutoff }
+
+        var sessions: [AgentSession] = []
+        for (sessionId, report) in codeArtsSessions {
+            // A stale beat can outlive the process by a few seconds, so the pid
+            // check keeps a CodeArts that already quit from leaving a row behind.
+            guard Self.isProcessRunning(pid: report.pid) else { continue }
+            sessions.append(AgentSession(
+                id: sessionId,
+                agentType: .codeArts,
+                pid: report.pid,
+                taskName: report.cwd?.components(separatedBy: "/").last ?? "CodeArts session",
+                // The plugin only reports that the session exists; it says
+                // nothing about what is happening inside it. Status comes from
+                // the `session.idle` relay, so leave it untouched here the way
+                // the CodeBuddy scanner does.
+                status: .idle,
+                terminalApp: detectTerminalForProcess(pid: report.pid),
+                workingDirectory: report.cwd
+            ))
+        }
+        return sessions
     }
 
     // MARK: - Codex

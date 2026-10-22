@@ -114,6 +114,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.islandWindow?.viewModel.expirePendingRequest(id: requestId)
         }
 
+        server.onCodeArtsSession = { [weak self] sessionId, pid, cwd in
+            self?.agentManager.registerCodeArtsSession(sessionId: sessionId, pid: pid, cwd: cwd)
+        }
+
         server.onLifecycleEvent = { [weak self] eventName, sessionId, agentId, toolName, toolInput, errorMessage in
             self?.agentManager.applyHookEvent(
                 eventName: eventName,

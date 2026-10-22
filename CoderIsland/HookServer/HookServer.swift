@@ -46,6 +46,15 @@ class HookServer {
                             _ toolInput: [String: Any]?,
                             _ errorMessage: String?) -> Void)?
 
+    /// Invoked by the CodeArts plugin to make its session visible. CodeArts
+    /// keeps sessions in a SQLite database rather than a per-session file, so
+    /// there is nothing for the scanners to poll; the plugin is the only
+    /// source that knows a session exists. Wired to
+    /// `AgentManager.registerCodeArtsSession` by AppDelegate.
+    var onCodeArtsSession: ((_ sessionId: String,
+                             _ pid: Int32,
+                             _ cwd: String?) -> Void)?
+
     private init() {}
 
     func start() {
@@ -125,6 +134,23 @@ class HookServer {
         }
 
         switch action {
+        case "session-ca":
+            // CodeArts: the plugin announces a session so the notch can show it.
+            // Nothing to decide and nothing to wait for, so it is answered the
+            // same way a lifecycle event is.
+            HookServer.traceEventIngress(
+                eventName: "SessionReport",
+                sessionId: reportedSessionId,
+                agentId: nil,
+                toolName: nil,
+                pid: hookPid
+            )
+            let cwd = json["cwd"] as? String
+            DispatchQueue.main.async { [weak self] in
+                self?.onCodeArtsSession?(reportedSessionId, hookPid ?? 0, cwd)
+            }
+            reply(Data("{}".utf8))
+
         case "permission", "permission-cb":
             // Dump full payload once so we can see what fields Claude Code actually sends.
             HookServer.dumpPayload(path: "/permission", body: body)
@@ -219,13 +245,16 @@ class HookServer {
                 self.onAskQuestion?(request)
             }
 
-        case "event", "event-cb":
+        case "event", "event-cb", "event-ca":
             // Generic lifecycle event relay for PreToolUse / PostToolUse /
             // PostToolUseFailure / Stop / StopFailure / UserPromptSubmit.
             // These don't need to wait for a UI decision — respond with an
-            // empty hook output immediately so Claude Code is never blocked.
+            // empty hook output immediately so the CLI is never blocked.
             //
             // `event-cb` is the same relay, delivered by CodeBuddy's launcher.
+            // `event-ca` is delivered by the CodeArts plugin, which runs inside
+            // the agent process — its `hook_event_name` values are CodeArts'
+            // own bus events (currently only `session.idle`).
             // The action is the only part of the wire that states which CLI
             // sent the payload, and it is what lets `PreToolUse` mean
             // "a question is on screen" on one platform without meaning that
