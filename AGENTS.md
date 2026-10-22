@@ -179,12 +179,26 @@ look for instead of guessing — and check the ingress log before concluding "it
 | File | Purpose |
 |------|---------|
 | `SRS.md` | Full requirements + execution plan (§13 = task list). **Read this first.** |
-| `HANDOFF.md` | Current position, build/verify loop, environment traps, next step. Read when resuming work. |
+| `HANDOFF.md` | Current position + next step only. Rewritten from scratch every session. |
 | `CONTEXT.md` | Domain glossary — the canonical name for each concept (TTL vs hook timeout, jump back vs degrade). |
 | `docs/adr/` | Decisions that deviate from the obvious path, with reasons. |
 | `CoderIsland/` | App source code (`Agents/`, `HookServer/`, `Views/`, `Window/`, `Usage/`, `Audio/`) |
 | `CoderIsland.xcodeproj/` | The actual Xcode project (edit here). No `project.yml` exists. |
 | `BUILD.md` | Build instructions (self-signed cert, build, run) |
+
+**Document layering — put knowledge where it survives.**
+
+| Content | Goes to | Why |
+|---|---|---|
+| Traps, environment facts, red lines | `AGENTS.md §7.1` | Durable, auto-injected, never rewritten |
+| Decisions and rejected alternatives | `docs/adr/` | Citable by number, readable by any agent |
+| Terms | `CONTEXT.md` | One name per concept |
+| Current position, next step | `HANDOFF.md` | Volatile by design — anything durable written here is lost at the next rewrite |
+
+The repository is the only shared memory: **other agents cannot read the assistant's private
+memory**, so a rule that matters to the project must live in one of these files, not in a
+session-local note.
+
 
 ## 9. Communication Rules
 
@@ -192,6 +206,15 @@ look for instead of guessing — and check the ingress log before concluding "it
 - After each task: list files changed + how to verify
 - Ask when unsure — don't guess
 - One task at a time — wait for confirmation before continuing
+- **Back up before touching a user-level config.** Any read-modify-write of
+  `~/.codebuddy/settings.json`, `~/.claude/settings.json` or anything similar starts with
+  `cp` into `/tmp/codebuddy-backups/<YYYYMMDD-HHMMSS>/`, and the reply states the path.
+  This project already truncated a `settings.json` once and lost every hook; the backup is
+  what makes that recoverable. Code-side writes must go through
+  `SettingsFileStore.writeValidatedJSON`, never a bare `Data.write`.
+- **`AGENTS.md` is injected automatically** — do not tell the next session to "read AGENTS.md".
+  Point at a section instead (`AGENTS.md §7.1 item 12`). Opening prompts only need to list
+  what is *not* auto-loaded: `HANDOFF.md`, the relevant part of `SRS.md`, `docs/`.
 
 ## 10. Commit Convention
 
@@ -201,5 +224,6 @@ Format: `<type>(<scope>): <subject in Chinese>`, followed by bullet-only body li
 - Write the message to a temp file and use `git commit -F <file>`; verify with `git log -1` (the exit code is not trustworthy here).
 - Split commits by nature (code fix vs docs) — never mix them in one commit.
 - **Committing on your own is allowed** once a logical unit is complete.
-- **Never `git push`, never tag, never merge** — those belong to the user.
+- **Never `git push`, never tag, never merge** — those belong to the user. (A direct instruction
+  in the conversation can authorise one specific merge; it does not become a standing rule.)
 
