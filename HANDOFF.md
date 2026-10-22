@@ -158,6 +158,8 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
   - 权限卡 `×` 的 tooltip 按 `PermissionOrigin` 分叉，不再用同一句话描述两种后果
   - `NotchWindowViewModel.retiringRequestIds` + `retireFadeDuration = 0.45`：作废的卡先变暗并显示
     「Closed」角标再移除；**作答仍是立即移除**，淡出只用于用户没触发的那种结束
+- **标签栏溢出滚动：已验证可用**（2026-10-22，人手势）：9 条待决时只显示 4 个被截断的标签、右侧切边，
+  两指横向滑动正常。程序化验证不可行，原因见 `AGENTS.md §7.1` 第 20 条
 
 ## 6. 已知缺口（别当 bug 重报）
 
@@ -170,7 +172,6 @@ notify + jump；取舍见 `docs/adr/0004-trae-cn-completion-only.md`。
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 仍取数组 `.first`。
   注（2026-10-22）：CodeBuddy 同批工具调用串行，这个场景在它上面可能**永远触发不了**；
   Claude 是否并行尚未验，别按「已确认」对待
-- **标签栏 ≥6 条时横向滚动未验证**：溢出切边已验证，滚动手势没测成
 - **Trae 的「等用户回答」抓不到**：卡片文案必须中性（「这一轮结束了」）
 - **`TODO(trae)` 共 7 处**，等阶段 6 定稿配色后再换专用像素角色
 - **`ask` 动作的来源存疑 → 已查明（2026-10-22）**：那次是 `sid=01a15c9e`、2026-10-21T11:17:05Z 的

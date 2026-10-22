@@ -158,6 +158,18 @@ Do NOT test: UI views, AppleScript jump, window layer.
     mystery. Use this before concluding that one CLI's question "leaked" into another's
     pipeline.
 
+20. **The notch panel is invisible to AX reads and to synthetic input** (measured 2026-10-22
+    by dispatching a computer-use agent at it, task `20261022-tab-strip-scroll-r2`):
+    - its window node reports **0 AX children**, so `scroll` (which needs an `element_id`)
+      has no target, and the expanded panel does **not** appear in the window enumeration
+    - expansion needs a **real pointer parked on the notch**; synthetic hover did not
+      trigger it, and the panel collapsed between the caller's warp and the agent's shot
+    *Consequence*: tab-strip and card-interaction checks cannot be delegated to a
+    computer-use agent or scripted; they are human or nothing. The overflow-scroll
+    behaviour itself was verified by hand on the same day: 9 pending requests show 4
+    truncated tabs with a hard right edge, and a two-finger horizontal swipe scrolls them
+    normally.
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
