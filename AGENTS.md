@@ -260,12 +260,18 @@ session-local note.
   This project already truncated a `settings.json` once and lost every hook; the backup is
   what makes that recoverable. Code-side writes must go through
   `SettingsFileStore.writeValidatedJSON`, never a bare `Data.write`.
-- **Do not change another tool's own configuration.** Files the user maintains for a CLI
-  (`~/.codeartsdoer/codearts_cli.json` and the like) are off-limits even when a change would
-  demonstrably reduce noise. Write the recommendation and the measured evidence into `docs/`
-  and leave the edit to the user.
-  *Why*: that file describes the user's own environment, not this project's product; a change
-  there outlives the branch and is invisible in review.
+- **Changing another tool's own configuration needs the user's consent for that change.** Hooks
+  are the expected case, not an exception: receiving an event from another agent normally means
+  writing a hook entry into that agent's settings, and without it Coder Island cannot hear the
+  agent at all. But the line is consent, not a blanket licence — say which file, which key, what
+  will be written, and wait for a yes before touching `~/.codeartsdoer/codearts_cli.json`,
+  `~/.workbuddy/settings.json` or anything similar. Permission rules, model settings and
+  `trustedDirectories` are decided one change at a time; a hook entry is what the product exists
+  to install.
+  Every write to such a file still starts with the `cp` backup above, and the reply states the path.
+  *Why*: the earlier version banned all edits, which quietly made hook installation impossible.
+  The risk was never the intent behind an edit — it was a truncated settings file that lost every
+  hook, which is why the backup rule is unchanged.
 - **`AGENTS.md` is injected automatically** — do not tell the next session to "read AGENTS.md".
   Point at a section instead (`AGENTS.md §7.1 item 12`). Opening prompts only need to list
   what is *not* auto-loaded: `HANDOFF.md`, the relevant part of `SRS.md`, `docs/`.
