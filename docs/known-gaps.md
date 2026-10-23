@@ -33,8 +33,6 @@
 
 ## CodeArts
 
-- **Warp / Ghostty / Terminal 的跳回没接**：这三家靠「往 tty 写 OSC 标题再由 AX 读」，
-  TUI 会覆盖标题。iTerm2 走 AppleScript，2026-10-22 实测能跳到正确标签页。
 - **默认配置下几乎每个工具调用都出卡**：`codearts_cli.json` 没有 permission 规则时，
   `read` / `glob` 这类读操作也会问（实测一轮任务连出 8 张卡）。卡量远大于 Claude。
   **不改用户配置**，只把可行的规则片段与实测边界写在
@@ -49,10 +47,19 @@
   内嵌 opencode 的进程内存里。所以卡片只覆盖 `question` 工具，文案不能写「等你授权」。
   考证见 `docs/workbuddy-dumate-investigation.md §8.3`。
 - **提问卡只读**：答案是 GUI 里一个 promise，库里写不回去；点击只能把 DuMate 激活到前台（降级跳回）。
-- **`TODO(dumate)` 共 7 处**：暂借 CodeBuddy 的像素角色并染百度蓝，等定稿配色后换专用角色。
+
+## 跳回
+
+- **iTerm2 之外没有一条精确路径**：Terminal / Warp / Ghostty 靠「往 tty 写 OSC 改窗口标题 →
+  辅助功能按标题点 tab 按钮」（`AgentStatus.swift:298-325`、`:924-939`），全屏 TUI 每帧重写标题，
+  匹配失败后只剩「把 app 拉到前台」。早前这里把 Terminal 记成 AppleScript，**是错的**；
+  全仓只有 iTerm2 走 `osascript` 读 `tty`（`:1175-1204`）。取舍见 `docs/adr/0013`。
+- **Warp / Ghostty 在这台机器上没装**（2026-10-23 实测），这两段分支不可达，也从未真机验证过。
+- **失败时界面没有任何提示**：匹配失败只写日志。Ghostty 还会在失败后按缓存的标签序号发一次
+  Cmd+N 且不验证落点（`:385-390`），可能跳到错误标签；iTerm2 失败时 app 已被激活、
+  标签停在原处，同样没有提示。
 
 ## 跨平台
 
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 取数组 `.first`。CodeBuddy 上因串行
   可能永远触发不了；Claude 是否并行仍未验，别按「已确认」对待。
-- **`ask` 动作曾被误判为「平台串台」**：2026-10-22 已查明是合成请求，判据见 AGENTS §7.1 第 19 条。
