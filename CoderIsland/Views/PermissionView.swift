@@ -220,7 +220,7 @@ private struct PermissionOptionRow: View {
                 }
 
                 Text(label)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(.white)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -232,7 +232,7 @@ private struct PermissionOptionRow: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10)
+                Capsule()
                     .fill(isHovered ? bg.opacity(1) : bg.opacity(0.7))
             )
             .contentShape(Rectangle())
@@ -496,7 +496,7 @@ struct SwiftUIOptionRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(.white)
                     if !desc.isEmpty {
                         Text(desc)
@@ -519,7 +519,7 @@ struct SwiftUIOptionRow: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10)
+                Capsule()
                     .fill(selected ? optBg.opacity(1) : (isHovered ? optBg.opacity(1) : optBg.opacity(0.7)))
             )
             .contentShape(Rectangle())

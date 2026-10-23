@@ -599,7 +599,7 @@
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
 | 6.1 | ✅ 已完成：浅克隆参考仓库，提取设计参数 → `docs/design-spec.md`（`418c5ad`） | — | 设计参数表完整，含 8 维对照与「参考源没有毛玻璃」的裁定请求 |
-| 6.2 | 按设计参数调整卡片样式（圆角、颜色、字体） | Views/*.swift | **卡在裁定上**：`design-spec.md §0` 给出 5 项具体差距（圆角 12→20、实底 `#141518` + 底部径向色晕、按钮改胶囊、字重 13 semibold→12.5 medium 等），但「毛玻璃 vs 纯黑」与 `SRS.md:169` 冲突，须用户先定 |
+| 6.2 | ✅ 已完成（2026-10-23，走 (a) 纯黑实底）：卡片圆角 12→20、实底 `#141518`（悬停 `#1A1B20`）、`white 0.035` 常驻描边、底部径向色晕按状态取色（waiting 琥珀 / running 青 / justFinished 绿 / error 红 / idle 白 8%）、选项行改胶囊 + 12.5 medium | Views/*.swift | 裁定记录在 `design-spec.md §0`；**未做**按钮异色与面板几何/动效，属 8 维里的后续项 |
 | 6.3 | ✅ 已完成（`392aed2`）：作废时先降到 45% 不透明度、0.15s easeOut，再移除；同时关掉命中测试，连点不会二次提交 | Views/*.swift | 见 `NotchView.swift` 的 `RetiringCardModifier` |
 | 6.4 | ✅ 已完成（`392aed2`）：`PermissionBannerView` 的 `×` tooltip 按平台分文案——Claude 说「只关掉这张卡」，CodeBuddy 说「转到终端回答」 | Views/PermissionView.swift | 见 `dismissHelp` 的注释（引 SRS 6.4 与 2026-10-21 实测） |
 | 6.5 | ✅ 已完成（`392aed2`）：只读卡的选项走 `ReadOnlyOptionRow`（无编号、无悬停底色、无按钮外观），整张卡一个「去终端回答」的动作 | Views/PermissionView.swift | 与 6.3/6.4 同一次提交，未再改样式 |
