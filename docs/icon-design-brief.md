@@ -80,3 +80,26 @@ ardot 侧的当前稿在「最近连接的那个文件」的 `Page 1`，frame `A
   SettingsView 8）。
 - **眨眼**：`blinkCells` + `blinkFills` 两种语义——镂空眼（workbuddy）眨眼是填孔，
   岛状眼（codebuddy / trae）眨眼是擦掉那颗 ink；codearts 与 dumate 没有眼睛，不眨眼。
+
+## 7. 备用精灵（保留，未使用）
+
+2026-10-23 之前 CodeBuddy 用的那枚，用户要求留着，后续加新 agent 时可能直接拿来用。
+原文件已随 refactor 删除，数据在这里和 `git show bd3181d^:CoderIsland/Views/AgentRowView.swift` 里。
+
+`#` 填充、`.` 镂空，7×7，色 `#9C8CFF`（紫罗兰）：
+
+```
+.#...#.
+.##.##.
+#######
+##.#.##
+#######
+.#####.
+..###..
+```
+
+- 预览：`docs/images/spare-sprite-classic-codebuddy.png`
+- 身份点：两只尖耳 + 方头 + 两颗眼孔 + 窄下巴。整块实心。
+- 复用注意：它和 workbuddy（方头 + 天线 + 宽眼 + 大嘴）同属"实心方头"，直接拿来会撞，
+  建议换色或改一处结构（比如耳朵做成 2 格宽）。
+- 眨眼：眼是**镂空**，`blinkCells = [(2,3),(4,3)]`，`blinkFills = true`。
