@@ -8,6 +8,8 @@
 ## 1. 现在在哪
 
 - 分支 `feat/multi-agent-notch`；`HEAD` 见 `git log -1`（本文件自己也是提交）
+- `stable` 已快进合入并打 tag **`v0.7-workbuddy`**（该标签同时包含此前一直没合入的 P3 CodeArts 四层）；
+  **未 push**，远端仍是 `origin/feat/multi-agent-notch` 的旧位置
 - 回归 **57/57**（2026-10-23 10:01，含新增的 WorkBuddy 能力断言）；`BUILD SUCCEEDED`
 - 已安装 app = 当前 HEAD 的 Debug 构建（`ditto` 原地覆盖，二进制 10-23 09:59:35）；
   运行中的实例用 `pgrep -x "Coder Island"` 查
