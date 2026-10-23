@@ -38,6 +38,14 @@
   下写记忆文件，对工具层是项目目录外的 `write`，于是「任务已经做完」之后还会再要一次权限，
   容易被当成新任务。
 
+## DuMate
+
+- **「等你授权」看不到**：`permission` 表存的是规则数组，不是待决队列；待决的权限请求只活在
+  内嵌 opencode 的进程内存里。所以卡片只覆盖 `question` 工具，文案不能写「等你授权」。
+  考证见 `docs/workbuddy-dumate-investigation.md §8.3`。
+- **提问卡只读**：答案是 GUI 里一个 promise，库里写不回去；点击只能把 DuMate 激活到前台（降级跳回）。
+- **`TODO(dumate)` 共 7 处**：暂借 CodeBuddy 的像素角色并染百度蓝，等定稿配色后换专用角色。
+
 ## 跨平台
 
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 取数组 `.first`。CodeBuddy 上因串行

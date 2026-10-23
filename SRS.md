@@ -647,14 +647,20 @@ terminal instead"）在 Claude 上是错的。动作对照见 `docs/card-actions
 | 8.1 ✅ | 只读调研：WorkBuddy 有没有「等待授权」的可读信号。入口：`/Applications/WorkBuddy.app/Contents/Resources/app.asar`（Electron，可解）、`~/Library/Logs/WorkBuddy/`、`~/Library/Application Support/com.tencent.workbuddy.mac/` | `docs/workbuddy-dumate-investigation.md` | 每个结论标注 measured / documented / 无信号；明确写出「授权级」还是「只能到一轮结束」。**实测：真正的入口是 `~/.workbuddy/`，HANDOFF 里那两个路径是死的** |
 | 8.2 ✅ | 按结论接入：有信号→只读授权卡 + 点击激活；无信号→Trae 式完成卡（文案中性） | `AgentStatus.swift`（AgentType + capabilities）、`AgentManager.swift`（扫描）、卡片视图 | 真机通过（2026-10-23 10:11）：`running → waiting ×3 → justFinished` 全部落在 `status-trace.log`，三个问题逐个出卡、点击激活、结束后卡消失 |
 
-### 阶段 9：DuMate 只读卡 + 跳回（P2）
+### 阶段 9：DuMate 只读卡 + 跳回（P2，✅ 已完成 2026-10-23）
 
 > 与阶段 8 同一形态。DuMate 是百度千帆桌面端（Electron）。
+>
+> 结论（2026-10-23）：拿到的是**提问级**信号——内嵌 opencode 的 SQLite 里
+> `part.tool='question'` 且 `state.status='running'`，带问题原文与选项；等待期实时可见已真机验证。
+> **授权等待无信号**（`permission` 表是规则不是队列，HTTP 接口要 inappkey），所以文案只写
+> 「在等你回答」，绝不写「等你授权」。取舍见 `docs/adr/0011`（同一形态），考证见
+> `docs/workbuddy-dumate-investigation.md §8`。
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 9.1 | 只读调研：同上，入口为 `/Applications/DuMate.app`（Electron）、`~/Library/Application Support/qianfan-desktop-app/` | 同 8.1 的文档，追加一节 | 同 8.1 |
-| 9.2 | 按结论接入 | 同 8.2 | 同 8.2 |
+| 9.1 ✅ | 只读调研：DuMate 有没有「等待」级别的可读信号。**实测真正的入口是 `qianfan_desk_xdg/<userId>/data/opencode/opencode.db`**，`~/Library/Application Support/qianfan-desktop-app/` 只是 Electron 的 user-data-dir | `docs/workbuddy-dumate-investigation.md` §8 | 每条标注 measured / documented / 无信号；明确写出「在等你」级别。✅ 等待期 44 秒内读完 running → completed |
+| 9.2 ✅ | 按结论接入：只读提问卡 + 点击激活 DuMate | `AgentStatus.swift`、`AgentManager.swift`（`scanDuMateSessions`）、7 处图标、`ParserTests.swift` | 真机通过（2026-10-23 10:52）：`status-trace.log` 记 `running → waiting(副行=通知测试) → running → justFinished` + `completion_sound`，回归 60/60 |
 
 ### 执行规则
 
