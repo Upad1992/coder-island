@@ -48,6 +48,16 @@ Rules:
 1. **Do not upgrade Swift language mode** (stays 5.0)
 2. **Do not touch the window layer** (`NotchWindow.swift`)
 3. **No third-party dependencies** (no SPM, no CocoaPods)
+   - Counts as a dependency: an SPM package, a Pod, vendored library source,
+     or a non-system `.framework` / `.tbd` to link. The shipped bundle must
+     contain only Apple SDK frameworks plus this repo's source.
+   - Does NOT count: Apple SDK modules (SwiftUI / AppKit / Foundation), system
+     binaries shipped with macOS (`/usr/bin/sqlite3`, `osascript`, `ps`), and
+     development-time tools.
+   - Prefer, in order: a system API → a design that avoids the need → ask the
+     user. A real library is the user's decision, never a silent deviation.
+     Hand-writing a wheel is the accepted cost of this rule, not a reason to
+     break it.
 4. **Never auto-approve permissions**
 5. **Do not introduce XCTest** — use the existing custom test pattern (`ParserTestCase`)
 6. **Do not make the project depend on XcodeGen**
