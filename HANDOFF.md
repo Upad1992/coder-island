@@ -7,7 +7,7 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`；`stable` 停在合并点 tag **`v0.9-icons`**（`fabe613`）。未 push
+- 分支 `feat/multi-agent-notch`；`stable` 已包含本轮全部文档提交（合并提交，**未打新 tag**，最近一个仍是 `v0.9-icons`）。未 push
 - `SRS.md §13` 阶段 0–9 全部 ✅，剩下的活不在那张表里，看本文件 §3
 - **本轮（2026-10-23 夜）零代码变更**，只改文档；已安装的 app 仍是 `bd3181d` 的 Debug 构建，不必重装重测
 - 安装/测试顺序（真要重装时）：`ditto` 装 → 退 app → 跑 `--run-parser-tests` → 核对归属后停测试实例
