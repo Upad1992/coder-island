@@ -8,8 +8,9 @@
 - **卡片在三种情形下会滞留到 TTL**：终端里作答、终端里点拒绝、按 Esc 中断。
   根因同一个——Claude 的 `PermissionRequest` 不带 `tool_use_id`，事后没有可信信号把「这次调用结束了」
   关联回那张卡；引入间接信号（读转录、Stop 事件）正是 ADR 0006 否掉的方案。不修是**有意的**。
-- **卡片不支持「Yes, and switch to auto mode」**（SRS 7.3）。没做的原因：没验证过 hook 返回里如何
-  表达模式切换，也没有用户实际提出需要。
+- **auto mode 那行没有真机验证过**：`setMode` 的 schema 是从 2.1.308 的二进制里读出来的
+  （`updatedPermissions` 元素类型 + `mode`/`destination` 枚举），但「hook 回包里的 `setMode`
+  真的会被应用」还没有一次实测。第一次点它时请顺便确认 CLI 的模式确实变了。
 
 ## CodeBuddy
 

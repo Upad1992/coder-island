@@ -1064,6 +1064,7 @@ struct SessionCard: View {
                     request: perm,
                     onAllow: { viewModel.allowPermission(perm.id) },
                     onAllowAlways: { viewModel.allowPermissionAlways(perm.id) },
+                    onAllowAutoMode: { viewModel.allowPermissionAutoMode(perm.id) },
                     onDeny: { viewModel.denyPermission(perm.id) },
                     onCancel: { viewModel.cancelPermission(perm.id) }
                 )

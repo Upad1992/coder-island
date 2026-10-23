@@ -12,6 +12,9 @@ struct PermissionBannerView: View {
     let request: PermissionRequest
     let onAllow: () -> Void
     let onAllowAlways: () -> Void
+    /// Allow this call and hand the rest of the session to auto mode's
+    /// classifier. Only offered where the platform honours `setMode`.
+    var onAllowAutoMode: (() -> Void)? = nil
     /// Plain denial.
     let onDeny: () -> Void
     /// Dismiss here without deciding; the CLI falls back to its own prompt.
@@ -45,6 +48,18 @@ struct PermissionBannerView: View {
     /// the platform actually honours it — see `PermissionRequest.canPersistRule`.
     private var showsAllowAlwaysRow: Bool {
         request.allowSuggestion != nil && request.canPersistRule
+    }
+
+    private var showsAutoModeRow: Bool {
+        onAllowAutoMode != nil && request.canSwitchToAutoMode
+    }
+
+    /// Deny is numbered last, and the optional rows above it come and go.
+    private var denyRowIndex: Int {
+        var index = 1                                   // "Yes"
+        if showsAllowAlwaysRow { index += 1 }
+        if showsAutoModeRow { index += 1 }
+        return index
     }
 
     /// False when the platform's "approve in place" switch is off. The card
@@ -117,15 +132,26 @@ struct PermissionBannerView: View {
                 }
             }
 
-            // 3 numbered option rows (matches AskCardSwiftUI styling)
+            // Numbered option rows (matches AskCardSwiftUI styling). The auto
+            // mode row only exists where the CLI applies `setMode`; a row that
+            // cannot take effect would read as a broken button.
             if canApprove {
                 VStack(spacing: 6) {
                     PermissionOptionRow(index: 0, label: "Yes", tint: orangeColor, bg: optBg, action: onAllow)
                     if showsAllowAlwaysRow {
                         PermissionOptionRow(index: 1, label: allowAlwaysLabel, tint: orangeColor, bg: optBg, action: onAllowAlways)
                     }
+                    if let onAllowAutoMode, showsAutoModeRow {
+                        PermissionOptionRow(
+                            index: showsAllowAlwaysRow ? 2 : 1,
+                            label: "Yes, and let auto mode review the rest",
+                            tint: orangeColor,
+                            bg: optBg,
+                            action: onAllowAutoMode
+                        )
+                    }
                     PermissionOptionRow(
-                        index: showsAllowAlwaysRow ? 2 : 1,
+                        index: denyRowIndex,
                         label: "No",
                         tint: Color.red.opacity(0.75),
                         bg: Color(red: 0.32, green: 0.1, blue: 0.1),

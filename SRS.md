@@ -626,7 +626,7 @@ terminal instead"）在 Claude 上是错的。动作对照见 `docs/card-actions
 |---|------|---------|---------|
 | 7.1 | ✅ 调研 CodeArts CLI 的 hook/通知机制 | — | 见 `docs/codearts-investigation.md`（§0 是被推翻的旧结论，§9 是实现后实测，§10 是四层验收） |
 | 7.2 | ✅ 弹卡 + 就地批准 + 跳转（走 `permission.ask` 阻塞式路线） | Plugin + HookServer.swift + AgentStatus.swift | 允许/拒绝、100 秒退回 TUI、iTerm2 跳回都已真机验收；代价与路线见 `docs/adr/0008` |
-| 7.3 | 评估卡片是否支持 Claude 的「Yes, and switch to auto mode」选项 | PermissionView.swift + HookServer.swift | 先确认 hook 能否回传权限模式变更；不能则明确记录为不支持 |
+| 7.3 | ✅ **已完成**（结论：支持，已实现）：claude 2.1.308 的 `PermissionRequest` 回包里 `updatedPermissions` 元素含 `{type:"setMode", mode, destination}`，`mode` 可取 `auto`、`destination` 可取 `session`。卡片因此加了第三行「Yes, and let auto mode review the rest」，只对 Claude 出现 | PermissionView.swift + HookServer.swift | `buildPermissionHookOutput(.allowAutoMode)` 回 `behavior:allow` + `updatedPermissions:[{setMode, auto, session}]`，有断言。**未做真机点击验证**：需要一次真实 Claude 权限请求点该行，观察 CLI 模式是否切到 auto |
 | 7.4 | ✅ **已完成**：hook 脚本上报 `$PPID`，会话身份由 pid 绑定。`ConversationOwner` 落在 `~/.coder-island/cache/conversation-owners.json`，扫描时 `conversationForPid` 取「该 pid 最近报告的会话」，没有报告才退回 session 文件里的 id | `HookInstaller.swift` + `HookServer.swift` + `AgentManager.swift` | ✅ 三条逻辑断言（后报告的赢 / 别的进程报告的会话不认领 / 无报告用 session id）。**唯一残留**：Cursor / VS Code 里的内嵌 Claude 没有 session 文件，仍按 cwd 取最新 jsonl 读状态（身份是 `embedded-claude-<pid>`，已绑 pid，但状态可能读到同目录别的会话） |
 
 ---

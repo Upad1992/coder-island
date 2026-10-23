@@ -666,7 +666,7 @@ class HookServer {
         // place instead of teaching the plugin to parse a Claude-specific body.
         if origin == .codeArts {
             switch decision {
-            case .allow, .allowAlways: return #"{"status":"allow"}"#
+            case .allow, .allowAlways, .allowAutoMode: return #"{"status":"allow"}"#
             case .deny: return #"{"status":"deny"}"#
             }
         }
@@ -675,6 +675,16 @@ class HookServer {
         switch decision {
         case .allow:
             decisionObj["behavior"] = "allow"
+        case .allowAutoMode:
+            // Same channel as "don't ask again", different update type: the CLI
+            // applies `setMode` to this session and stops asking entirely,
+            // deferring each call to auto mode's classifier instead.
+            decisionObj["behavior"] = "allow"
+            decisionObj["updatedPermissions"] = [[
+                "type": "setMode",
+                "mode": "auto",
+                "destination": "session"
+            ]]
         case .allowAlways:
             decisionObj["behavior"] = "allow"
             if let suggestion = suggestion {
@@ -1151,6 +1161,21 @@ struct PermissionRequest: Identifiable {
     var canPersistRule: Bool {
         origin != .codebuddy
     }
+
+    /// "Yes, and switch to auto mode" travels the same `updatedPermissions`
+    /// channel as a persisted rule: `{type: "setMode", mode: "auto",
+    /// destination: "session"}`. Read out of claude 2.1.308 — the
+    /// `updatedPermissions` element union includes `setMode`, its `mode` enum is
+    /// `acceptEdits/auto/bypassPermissions/default/dontAsk/plan`, and its
+    /// `destination` enum is `userSettings/projectSettings/localSettings/
+    /// session/cliArg`. `session` keeps it out of the user's settings file.
+    ///
+    /// Claude only: CodeBuddy returns right after reading `decision.behavior`,
+    /// so the update would be dropped and the button would lie — the same
+    /// reason `canPersistRule` excludes it.
+    var canSwitchToAutoMode: Bool {
+        origin == .claude
+    }
 }
 
 /// Which CLI a permission request came from. The decision schema is identical
@@ -1258,6 +1283,7 @@ private enum RequestType {
 enum PermissionDecisionKind {
     case allow        // once
     case allowAlways  // allow + persist via updatedPermissions
+    case allowAutoMode // allow + switch this session to the classifier's auto mode
     case deny
 
     /// One word for the ingress log. Never sent to the CLI — the wire format
@@ -1266,6 +1292,7 @@ enum PermissionDecisionKind {
         switch self {
         case .allow: return "allow"
         case .allowAlways: return "allow-always"
+        case .allowAutoMode: return "allow-auto"
         case .deny: return "deny"
         }
     }
