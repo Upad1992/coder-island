@@ -305,6 +305,10 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: traeSessions)
             activeIds.formUnion(traeSessions.map { $0.id })
 
+            let workBuddySessions = self.scanWorkBuddySessions()
+            activeSessions.append(contentsOf: workBuddySessions)
+            activeIds.formUnion(workBuddySessions.map { $0.id })
+
             // No filesystem source: rows come from the in-agent plugin's
             // heartbeat, see `registerCodeArtsSession`.
             let codeArtsSessions = self.scanCodeArtsSessions()
@@ -387,7 +391,9 @@ class AgentManager: ObservableObject {
                             // genuinely does .justFinished → .running). The one
                             // thing it must not do is resurrect a card the user
                             // already acknowledged.
-                            if session.agentType == .trae {
+                            // WorkBuddy is in the same position: its database is
+                            // the only source, a hook never contradicts it.
+                            if session.agentType == .trae || session.agentType == .workBuddy {
                                 if session.status.isRecentlyFinished,
                                    incomingCompletionMarker != nil,
                                    self.sessions[idx].acknowledgedCompletionMarker == incomingCompletionMarker {
@@ -1392,6 +1398,192 @@ class AgentManager: ObservableObject {
                 completionMarker: snapshot.finishedTurnId
             )
         }
+    }
+
+    // MARK: - WorkBuddy (GUI, polled — ADR 0011)
+
+    /// mtime+size of the database and its WAL, used to skip the query when
+    /// nothing has been written. The GUI polls far more often than that.
+    private var workBuddyDBStamp: String?
+    /// callId → question text. Keeps the transcript out of the 1 s loop.
+    private var workBuddyQuestionCache: [String: String?] = [:]
+
+    /// WorkBuddy is a GUI over the CodeBuddy CLI. Its question tool dispatches
+    /// no hook at all (`PreToolUse` and `PermissionRequest` were both measured
+    /// silent, see `docs/workbuddy-dumate-investigation.md` §4), so the only
+    /// observable state is the GUI's own SQLite table. `pending` means "the
+    /// GUI is waiting for the user" — it covers both a permission prompt and a
+    /// question, so the copy must never claim it is a permission request.
+    private func scanWorkBuddySessions() -> [AgentSession] {
+        let now = Date()
+        let launchedAt = monitorStartedAt
+        let staleAfter: TimeInterval = 600
+        let liveWindow: TimeInterval = 1800
+
+        guard let stamp = workBuddyDatabaseStamp() else { return [] }
+        if stamp == workBuddyDBStamp,
+           let cached = workBuddyLastSessions, now.timeIntervalSince(cached.at) < 30 {
+            return cached.sessions
+        }
+
+        let rows = workBuddyRows()
+        var result: [AgentSession] = []
+
+        for row in rows {
+            guard let id = row["id"] as? String,
+                  let rawStatus = row["status"] as? String,
+                  let updatedAt = (row["updated_at"] as? NSNumber)?.doubleValue else { continue }
+            let activity = Date(timeIntervalSince1970: updatedAt / 1000)
+            let cwd = row["cwd"] as? String
+            let title = (row["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let status: AgentStatus
+            switch rawStatus {
+            case "pending":
+                guard now.timeIntervalSince(activity) < liveWindow else { continue }
+                status = .waiting
+            case "working":
+                // A crash or a sleep can leave a row in `working` forever
+                // (one such row dates from 2026-09-26), so the activity
+                // window is the only thing that keeps it off the list.
+                guard now.timeIntervalSince(activity) < liveWindow else { continue }
+                status = .running
+            case "completed":
+                guard activity > launchedAt,
+                      now.timeIntervalSince(activity) < staleAfter else { continue }
+                status = .justFinished
+            default:
+                continue
+            }
+
+            let name = cwd.map { ($0 as NSString).lastPathComponent } ?? "WorkBuddy"
+            let question = status == .waiting ? workBuddyQuestion(sessionId: id) : nil
+
+            result.append(AgentSession(
+                id: "workbuddy-\(id)",
+                agentType: .workBuddy,
+                pid: 0,
+                taskName: name.isEmpty ? "WorkBuddy" : name,
+                subtitle: title?.isEmpty == false ? title : cwd,
+                status: status,
+                terminalApp: "WorkBuddy",
+                workingDirectory: cwd,
+                askQuestion: question ?? (status == .waiting ? "Waiting for your answer" : nil),
+                completionMarker: status == .justFinished ? "workbuddy-\(id)-\(Int(updatedAt))" : nil
+            ))
+        }
+
+        workBuddyDBStamp = stamp
+        workBuddyLastSessions = (result, now)
+        return result
+    }
+
+    /// Cached copy of the previous scan result, so a database that has not been
+    /// written to since the last poll costs one `stat` instead of a query.
+    private var workBuddyLastSessions: (sessions: [AgentSession], at: Date)?
+
+    private func workBuddyDatabaseStamp() -> String? {
+        let path = ("~/.workbuddy/workbuddy.db" as NSString).expandingTildeInPath
+        var parts: [String] = []
+        for suffix in ["", "-wal"] {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path + suffix),
+                  let modified = attrs[.modificationDate] as? Date,
+                  let size = attrs[.size] as? NSNumber else { return nil }
+            parts.append("\(modified.timeIntervalSince1970):\(size.intValue)")
+        }
+        return parts.joined(separator: "|")
+    }
+
+    private func workBuddyRows() -> [[String: Any]] {
+        let dbPath = ("~/.workbuddy/workbuddy.db" as NSString).expandingTildeInPath
+        let sql = """
+        select id, cwd, title, status, updated_at from sessions
+        where deleted_at is null
+          and status in ('working','pending','completed')
+          and updated_at > (strftime('%s','now') * 1000 - 1800000)
+        order by updated_at desc limit 5;
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["-json", "-cmd", ".timeout 2000", dbPath, sql]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            islandTrace("workbuddy-scan", "sqlite3 spawn failed: \(error.localizedDescription)")
+            return []
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            islandTrace("workbuddy-scan", "sqlite3 exit=\(process.terminationStatus) bytes=\(data.count)")
+            return []
+        }
+        return rows
+    }
+
+    /// The question text lives in the transcript, not in the database. Only the
+    /// last `AskUserQuestion` call that has no matching result is the live one.
+    private func workBuddyQuestion(sessionId: String) -> String? {
+        guard let callId = workBuddyPendingCallId(sessionId: sessionId) else { return nil }
+        if let cached = workBuddyQuestionCache[callId] { return cached }
+        let text = workBuddyQuestionText(sessionId: sessionId, callId: callId)
+        workBuddyQuestionCache[callId] = text
+        return text
+    }
+
+    private func workBuddyTranscriptURL(sessionId: String) -> URL? {
+        let root = ("~/.workbuddy/projects" as NSString).expandingTildeInPath
+        guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: root) else { return nil }
+        for dir in dirs {
+            let candidate = URL(fileURLWithPath: root)
+                .appendingPathComponent(dir)
+                .appendingPathComponent("\(sessionId).jsonl")
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return nil
+    }
+
+    private func workBuddyTranscriptRows(sessionId: String) -> [[String: Any]]? {
+        guard let url = workBuddyTranscriptURL(sessionId: sessionId),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+            .split(separator: "\n")
+            .compactMap { line -> [String: Any]? in
+                guard let lineData = line.data(using: .utf8) else { return nil }
+                return (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any]
+            }
+    }
+
+    private func workBuddyPendingCallId(sessionId: String) -> String? {
+        guard let rows = workBuddyTranscriptRows(sessionId: sessionId) else { return nil }
+        var answered: Set<String> = []
+        for row in rows where row["type"] as? String == "function_call_result" {
+            if let callId = row["callId"] as? String { answered.insert(callId) }
+        }
+        for row in rows.reversed()
+        where row["type"] as? String == "function_call" && row["name"] as? String == "AskUserQuestion" {
+            guard let callId = row["callId"] as? String, !answered.contains(callId) else { continue }
+            return callId
+        }
+        return nil
+    }
+
+    private func workBuddyQuestionText(sessionId: String, callId: String) -> String? {
+        guard let rows = workBuddyTranscriptRows(sessionId: sessionId) else { return nil }
+        for row in rows.reversed()
+        where row["type"] as? String == "function_call" && row["callId"] as? String == callId {
+            guard let raw = row["arguments"] as? String,
+                  let payload = try? JSONSerialization.jsonObject(
+                    with: Data(raw.utf8)) as? [String: Any],
+                  let questions = payload["questions"] as? [[String: Any]],
+                  let first = questions.first?["question"] as? String else { return nil }
+            return first.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
     }
 
     private func scanCodeBuddySessions() -> [AgentSession] {

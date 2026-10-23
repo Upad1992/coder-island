@@ -1117,6 +1117,13 @@ struct SettingsView: View {
                 case .codeArts:
                     // TODO(codearts): dedicated pixel character — borrowing CodeBuddy's until designed.
                     CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                case .workBuddy:
+                    // TODO(workbuddy): see ADR 0011 — borrowed sprite plus the
+                    // same teal tint the real row uses.
+                    CodeBuddyPixelChar(
+                        isAnimating: isActive,
+                        colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
+                    )
                 }
             }
             .scaleEffect(1.2)
@@ -1176,6 +1183,12 @@ struct SettingsView: View {
                         case .codeArts:
                             // TODO(codearts): dedicated pixel character — borrowing CodeBuddy's until designed.
                             CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                        case .workBuddy:
+                            // TODO(workbuddy): borrowed sprite + teal tint, ADR 0011.
+                            CodeBuddyPixelChar(
+                                isAnimating: isActive,
+                                colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
+                            )
                         }
                     }
                     .pulsingOpacity(enabled: spritePulse)

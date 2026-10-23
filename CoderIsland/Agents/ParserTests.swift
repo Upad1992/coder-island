@@ -985,6 +985,16 @@ enum ParserTests {
                     && defaults["capability.trae.jump"] == true
             },
             LogicTestCase(
+                "Capability ceiling: WorkBuddy can notify and jump but never approve",
+                note: "ADR 0011: its question tool dispatches no hook, so there is no channel to send a decision back"
+            ) {
+                let caps = AgentType.workBuddy.capabilities
+                let defaults = AgentCapabilitySettings.defaultRegistrations
+                return caps == [.notify, .jump]
+                    && defaults["capability.workbuddy.approve"] == false
+                    && defaults["capability.workbuddy.jump"] == true
+            },
+            LogicTestCase(
                 "Capability override narrows but never widens",
                 note: "a stale or hand-edited defaults value must not grant approve on a platform that cannot answer"
             ) {

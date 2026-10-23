@@ -622,6 +622,12 @@ struct IslandView: View {
                         isAnimating: false,
                         colorOverride: Color(red: 0.13, green: 0.55, blue: 0.84)
                     )
+                case .workBuddy:
+                    // TODO(workbuddy): dedicated pixel character (ADR 0011).
+                    CodeBuddyPixelChar(
+                        isAnimating: false,
+                        colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
+                    )
                 }
             }
             .scaleEffect(0.9)
@@ -828,6 +834,7 @@ struct IslandView: View {
         case .codebuddy:  return nil
         case .trae:       return nil   // no usage source for Trae
         case .codeArts:   return nil   // no usage source for CodeArts
+        case .workBuddy:  return nil   // no usage source for WorkBuddy
         }
     }
 
@@ -845,6 +852,9 @@ struct IslandView: View {
             return 0
         case .codeArts:
             // Same: CodeArts exposes no usage data.
+            return 0
+        case .workBuddy:
+            // Same: WorkBuddy exposes no usage data.
             return 0
         }
     }
@@ -1052,11 +1062,15 @@ struct SessionCard: View {
                     )
                 }
             } else if session.status == .waiting && session.askQuestion != nil {
+                // Polled agents (Trae, WorkBuddy) have no terminal to answer in:
+                // the GUI owns the answer, so the whole card is the jump action
+                // and the hint names the app instead of "terminal".
                 AskCardSwiftUI(
                     question: session.askQuestion ?? "",
                     options: session.askOptions ?? [],
                     onSelect: { _ in },
                     showTerminalHint: true,
+                    terminalHint: "Answer in \(session.agentType.displayName) — this agent cannot take answers from Coder Island",
                     userMessage: session.lastUserMessage,
                     onOpenTerminal: { session.jumpToTerminal() }
                 )
@@ -1337,6 +1351,12 @@ struct PendingTabStrip: View {
                     isAnimating: false,
                     colorOverride: Color(red: 0.13, green: 0.55, blue: 0.84)
                 )
+            case .workBuddy:
+                // TODO(workbuddy): dedicated pixel character (ADR 0011).
+                CodeBuddyPixelChar(
+                    isAnimating: false,
+                    colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
+                )
             }
         }
         .scaleEffect(0.8)
@@ -1471,6 +1491,12 @@ struct CompactSpriteAndIndicator: View {
                     CodeBuddyPixelChar(
                         isAnimating: isActive,
                         colorOverride: waitingColor ?? Color(red: 0.13, green: 0.55, blue: 0.84)
+                    )
+                case .workBuddy:
+                    // TODO(workbuddy): dedicated pixel character (ADR 0011).
+                    CodeBuddyPixelChar(
+                        isAnimating: isActive,
+                        colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
                     )
                 }
                 // Compact bar takes every sound event (no sessionId

@@ -105,6 +105,14 @@ struct AgentRowView: View {
                             colorOverride: waitingColor ?? Color(red: 0.13, green: 0.55, blue: 0.84)
                         )
                         .opacity(isDimmed ? 0.5 : 1)
+                    case .workBuddy:
+                        // TODO(workbuddy): see ADR 0011 — borrowed sprite, teal
+                        // brand tint so it never reads as another agent's row.
+                        CodeBuddyPixelChar(
+                            isAnimating: isActive,
+                            colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
+                        )
+                        .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -304,6 +312,9 @@ struct SessionStatusIndicator: View {
         case .trae:       return Color(red: 0.55, green: 0.34, blue: 0.95)
         // TODO(codearts): placeholder brand blue — revisit with the pixel character.
         case .codeArts:   return Color(red: 0.13, green: 0.55, blue: 0.84)
+        // TODO(workbuddy): placeholder teal — same borrowing scheme, see ADR 0011
+        // for the one place to change once the icon set is unified.
+        case .workBuddy:  return Color(red: 0.10, green: 0.72, blue: 0.65)
         }
     }
 
