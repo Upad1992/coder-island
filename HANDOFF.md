@@ -7,8 +7,8 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`，`HEAD` = `bc040db`；**比 `stable` 多 4 个提交**，未 push、未合入、未打 tag
-  （合入与 tag 是用户的事）
+- 分支 `feat/multi-agent-notch`，`HEAD` 见 `git log -1`（本文件自身也是提交，所以提交数会变——
+  用 `git rev-list --count stable..HEAD` 查）；未 push、未合入、未打 tag（合入与 tag 是用户的事）
 - `stable` = `b6288b1` = tag **`v0.8-dumate`**（阶段 9 收官点）
 - 回归 **61/61**；`BUILD SUCCEEDED`；已安装 app = `bc040db` 的 Debug 构建（`ditto` 原地覆盖）
 - 工作区残留：`.claude/settings.local.json`（工具自动写，别提交）、
