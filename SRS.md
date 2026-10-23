@@ -633,16 +633,19 @@ terminal instead"）在 Claude 上是错的。动作对照见 `docs/card-actions
 
 7.3 待办的前提：7.3 / 7.4 是未排期项，**先做阶段 8、9**，不要因为编号顺序先去动它们。
 
-### 阶段 8：WorkBuddy 只读卡 + 跳回（P2，下一项）
+### 阶段 8：WorkBuddy 只读卡 + 跳回（P2，✅ 已完成 2026-10-23）
 
 > 形态已定（2026-10-22）：卡片**只读**，不提供允许 / 拒绝；唯一的动作是点击把 WorkBuddy
 > 激活到前台。卡片能不能写成「在等你授权」，取决于 8.1 的调研结论；拿不到权限级信号就退回
 > 「这一轮结束了」，**文案不得冒充授权**（参照 `docs/adr/0004` 的取舍）。
+>
+> 结论（2026-10-23）：拿到的是**提问级**信号——`workbuddy.db` 的 `pending` + 转录取问题原文，
+> 不是 hook（两条 hook 探针都实测不触发）。取舍见 `docs/adr/0011`。
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 8.1 | 只读调研：WorkBuddy 有没有「等待授权」的可读信号。入口：`/Applications/WorkBuddy.app/Contents/Resources/app.asar`（Electron，可解）、`~/Library/Logs/WorkBuddy/`、`~/Library/Application Support/com.tencent.workbuddy.mac/` | `docs/workbuddy-dumate-investigation.md` | 每个结论标注 measured / documented / 无信号；明确写出「授权级」还是「只能到一轮结束」 |
-| 8.2 | 按结论接入：有信号→只读授权卡 + 点击激活；无信号→Trae 式完成卡（文案中性） | `AgentStatus.swift`（AgentType + capabilities）、`AgentManager.swift`（扫描）、卡片视图 | 真机：WorkBuddy 进入该状态时刘海出卡，点击激活到前台；状态结束后卡消失 |
+| 8.1 ✅ | 只读调研：WorkBuddy 有没有「等待授权」的可读信号。入口：`/Applications/WorkBuddy.app/Contents/Resources/app.asar`（Electron，可解）、`~/Library/Logs/WorkBuddy/`、`~/Library/Application Support/com.tencent.workbuddy.mac/` | `docs/workbuddy-dumate-investigation.md` | 每个结论标注 measured / documented / 无信号；明确写出「授权级」还是「只能到一轮结束」。**实测：真正的入口是 `~/.workbuddy/`，HANDOFF 里那两个路径是死的** |
+| 8.2 ✅ | 按结论接入：有信号→只读授权卡 + 点击激活；无信号→Trae 式完成卡（文案中性） | `AgentStatus.swift`（AgentType + capabilities）、`AgentManager.swift`（扫描）、卡片视图 | 真机通过（2026-10-23 10:11）：`running → waiting ×3 → justFinished` 全部落在 `status-trace.log`，三个问题逐个出卡、点击激活、结束后卡消失 |
 
 ### 阶段 9：DuMate 只读卡 + 跳回（P2）
 
