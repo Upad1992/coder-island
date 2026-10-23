@@ -113,6 +113,13 @@ struct AgentRowView: View {
                             colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
                         )
                         .opacity(isDimmed ? 0.5 : 1)
+                    case .duMate:
+                        // TODO(dumate): borrowed sprite, blue brand tint.
+                        CodeBuddyPixelChar(
+                            isAnimating: isActive,
+                            colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
+                        )
+                        .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -315,6 +322,8 @@ struct SessionStatusIndicator: View {
         // TODO(workbuddy): placeholder teal — same borrowing scheme, see ADR 0011
         // for the one place to change once the icon set is unified.
         case .workBuddy:  return Color(red: 0.10, green: 0.72, blue: 0.65)
+        // TODO(dumate): placeholder brand blue — same borrowing scheme.
+        case .duMate:     return Color(red: 0.29, green: 0.51, blue: 0.96)
         }
     }
 

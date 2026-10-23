@@ -309,6 +309,10 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: workBuddySessions)
             activeIds.formUnion(workBuddySessions.map { $0.id })
 
+            let duMateSessions = self.scanDuMateSessions()
+            activeSessions.append(contentsOf: duMateSessions)
+            activeIds.formUnion(duMateSessions.map { $0.id })
+
             // No filesystem source: rows come from the in-agent plugin's
             // heartbeat, see `registerCodeArtsSession`.
             let codeArtsSessions = self.scanCodeArtsSessions()
@@ -393,7 +397,10 @@ class AgentManager: ObservableObject {
                             // already acknowledged.
                             // WorkBuddy is in the same position: its database is
                             // the only source, a hook never contradicts it.
-                            if session.agentType == .trae || session.agentType == .workBuddy {
+                            // DuMate likewise: the opencode database is the only
+                            // place its question and turn state exist.
+                            if session.agentType == .trae || session.agentType == .workBuddy
+                                || session.agentType == .duMate {
                                 if session.status.isRecentlyFinished,
                                    incomingCompletionMarker != nil,
                                    self.sessions[idx].acknowledgedCompletionMarker == incomingCompletionMarker {
@@ -1584,6 +1591,261 @@ class AgentManager: ObservableObject {
             return first.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil
+    }
+
+    // MARK: - DuMate (GUI over a forked opencode — phase 9)
+
+    /// DuMate is an Electron shell around a forked `opencode`. The question
+    /// tool keeps its pending state in opencode's own SQLite database, and the
+    /// answer never leaves the GUI — so the card is read-only, exactly like
+    /// WorkBuddy (ADR 0011). A permission request, by contrast, lives only in
+    /// the forked server's memory and is **not** observable; nothing here may
+    /// claim to be a permission prompt. See
+    /// `docs/workbuddy-dumate-investigation.md` §8.
+    ///
+    /// The database sits under an XDG redirect that carries a per-account user
+    /// id (`qianfan_desk_xdg/<userId>/data/opencode/opencode.db`), and that id
+    /// rotated once (2026-10-23), so the path is globbed and the newest file
+    /// wins — never hardcoded.
+    private func scanDuMateSessions() -> [AgentSession] {
+        let now = Date()
+        let launchedAt = monitorStartedAt
+        guard let database = duMateDatabaseURL() else { return [] }
+        guard let stamp = duMateDatabaseStamp(database) else { return [] }
+        if stamp == duMateDBStamp,
+           let cached = duMateLastSessions, now.timeIntervalSince(cached.at) < 30 {
+            return cached.sessions
+        }
+
+        let questionRows = duMateQuery(Self.duMateQuestionSQL, database: database)
+        let turnRows = duMateQuery(Self.duMateTurnSQL, database: database)
+        let parsed = Self.parseDuMateSnapshot(
+            questionRows: questionRows,
+            turnRows: turnRows,
+            launchedAt: launchedAt,
+            now: now
+        )
+
+        let sessions = parsed.map { row -> AgentSession in
+            let name = row.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return AgentSession(
+                id: "dumate-\(row.sessionId)",
+                agentType: .duMate,
+                pid: 0,
+                taskName: name.isEmpty ? "DuMate" : name,
+                subtitle: row.header,
+                status: row.status,
+                terminalApp: "DuMate",
+                workingDirectory: nil,
+                askQuestion: row.question
+                    ?? (row.status == .waiting ? "Waiting for your answer" : nil),
+                completionMarker: row.completionMarker
+            )
+        }
+
+        duMateDBStamp = stamp
+        duMateLastSessions = (sessions, now)
+        return sessions
+    }
+
+    /// One session's state, already flattened out of the two queries. Kept
+    /// separate from `AgentSession` so the merge rules below can be exercised
+    /// by the parser tests without a database.
+    struct DuMateRow: Equatable {
+        var sessionId: String
+        var title: String?
+        var header: String?
+        var status: AgentStatus
+        var question: String?
+        var completionMarker: String?
+    }
+
+    /// A running `question` part is the only "the GUI is waiting for you"
+    /// signal DuMate exposes. It is written when the question is asked and
+    /// flipped to `completed` when the user answers — measured live on
+    /// 2026-10-23 (§8.7 of the investigation).
+    private static let duMateQuestionSQL = """
+    select p.session_id as session_id,
+           s.title as title,
+           json_extract(p.data, '$.state.input.questions') as questions,
+           p.time_created as created
+    from part p join session s on s.id = p.session_id
+    where json_extract(p.data, '$.tool') = 'question'
+      and json_extract(p.data, '$.state.status') = 'running'
+      and p.time_created > (strftime('%s', 'now') * 1000 - 1800000)
+    order by p.time_created desc
+    limit 5;
+    """
+
+    /// One row per assistant message: `time.completed` present means that turn
+    /// is over. This is finer-grained than the `status` parts, which are only
+    /// UI progress markers (`done`, `search_begin`).
+    private static let duMateTurnSQL = """
+    select m.session_id as session_id,
+           s.title as title,
+           json_extract(m.data, '$.time.completed') as completed,
+           m.time_updated as updated
+    from message m join session s on s.id = m.session_id
+    where json_extract(m.data, '$.role') = 'assistant'
+      and m.time_updated > (strftime('%s', 'now') * 1000 - 1800000)
+    order by m.time_updated desc
+    limit 40;
+    """
+
+    /// Questions outrank turns: a session whose question is open reports
+    /// `.waiting` even though its assistant message is also still incomplete.
+    /// Both inputs are ordered newest-first, so the first row for a session is
+    /// the one to keep.
+    static func parseDuMateSnapshot(questionRows: [[String: Any]],
+                                    turnRows: [[String: Any]],
+                                    launchedAt: Date,
+                                    now: Date) -> [DuMateRow] {
+        let liveWindow: TimeInterval = 1800
+        let staleAfter: TimeInterval = 600
+        var order: [String] = []
+        var bySession: [String: DuMateRow] = [:]
+
+        func keep(_ row: DuMateRow) {
+            guard bySession[row.sessionId] == nil else { return }
+            bySession[row.sessionId] = row
+            order.append(row.sessionId)
+        }
+
+        for row in questionRows {
+            guard let sessionId = row["session_id"] as? String,
+                  let createdMs = (row["created"] as? NSNumber)?.doubleValue,
+                  now.timeIntervalSince1970 - createdMs / 1000 < liveWindow else { continue }
+            let payload = duMateQuestionPayload(row["questions"])
+            keep(DuMateRow(
+                sessionId: sessionId,
+                title: row["title"] as? String,
+                header: payload.header,
+                status: .waiting,
+                question: payload.text,
+                completionMarker: nil
+            ))
+        }
+
+        for row in turnRows {
+            guard let sessionId = row["session_id"] as? String,
+                  let updatedMs = (row["updated"] as? NSNumber)?.doubleValue else { continue }
+            let updated = Date(timeIntervalSince1970: updatedMs / 1000)
+            guard now.timeIntervalSince(updated) < liveWindow else { continue }
+            if let completedMs = (row["completed"] as? NSNumber)?.doubleValue {
+                let finishedAt = Date(timeIntervalSince1970: completedMs / 1000)
+                guard finishedAt > launchedAt,
+                      now.timeIntervalSince(finishedAt) < staleAfter else { continue }
+                keep(DuMateRow(
+                    sessionId: sessionId,
+                    title: row["title"] as? String,
+                    header: nil,
+                    status: .justFinished,
+                    question: nil,
+                    completionMarker: "dumate-\(sessionId)-\(Int(completedMs))"
+                ))
+            } else {
+                keep(DuMateRow(
+                    sessionId: sessionId,
+                    title: row["title"] as? String,
+                    header: nil,
+                    status: .running,
+                    question: nil,
+                    completionMarker: nil
+                ))
+            }
+        }
+
+        return order.compactMap { bySession[$0] }
+    }
+
+    /// `questions` holds 1–2 entries; only the first is shown. Listing them all
+    /// would draw something that looks answerable, which is the trap recorded
+    /// in `SRS.md` §13 6.5. The count goes into the text instead.
+    private static func duMateQuestionPayload(_ raw: Any?) -> (text: String?, header: String?) {
+        guard let json = raw as? String,
+              let data = json.data(using: .utf8),
+              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let first = items.first,
+              let question = first["question"] as? String else { return (nil, nil) }
+        var text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        if items.count > 1 { text += " (1 of \(items.count))" }
+        let header = (first["header"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text, header?.isEmpty == false ? header : nil)
+    }
+
+    /// Newest database wins: a re-login moves the whole tree to a new user id
+    /// and leaves the old one behind.
+    private var duMateResolvedDatabase: URL?
+    private var duMateDatabaseResolvedAt = Date.distantPast
+    private var duMateDBStamp: String?
+    private var duMateLastSessions: (sessions: [AgentSession], at: Date)?
+
+    private func duMateDatabaseURL() -> URL? {
+        let now = Date()
+        if let url = duMateResolvedDatabase,
+           now.timeIntervalSince(duMateDatabaseResolvedAt) < 30 { return url }
+        let root = ("~/Library/Application Support/qianfan-desktop-app/qianfan_desk_xdg" as NSString)
+            .expandingTildeInPath
+        var best: (url: URL, modified: Date)?
+        for dir in (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [] {
+            let candidate = URL(fileURLWithPath: root)
+                .appendingPathComponent(dir)
+                .appendingPathComponent("data/opencode/opencode.db")
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: candidate.path),
+                  let modified = attrs[.modificationDate] as? Date else { continue }
+            if best == nil || modified > best!.modified { best = (candidate, modified) }
+        }
+        duMateResolvedDatabase = best?.url
+        duMateDatabaseResolvedAt = now
+        return best?.url
+    }
+
+    /// Same throttle as WorkBuddy: `stat` the database and its WAL, and only
+    /// shell out when one of them changed.
+    private func duMateDatabaseStamp(_ database: URL) -> String? {
+        var parts: [String] = []
+        for suffix in ["", "-wal"] {
+            guard let attrs = try? FileManager.default.attributesOfItem(
+                      atPath: database.path + suffix),
+                  let modified = attrs[.modificationDate] as? Date,
+                  let size = attrs[.size] as? NSNumber else { continue }
+            parts.append("\(modified.timeIntervalSince1970):\(size.intValue)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "|")
+    }
+
+    /// `mode=ro` is what makes this safe next to a live writer: the fork runs
+    /// in WAL mode, and a read-only connection still sees committed-but-not-
+    /// checkpointed rows. `immutable=1` would not.
+    private func duMateQuery(_ sql: String, database: URL) -> [[String: Any]] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [
+            "-json", "-cmd", ".timeout 2000",
+            "file:\(database.path)?mode=ro",
+            sql
+        ]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            islandTrace("dumate-scan", "sqlite3 spawn failed: \(error.localizedDescription)")
+            return []
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            islandTrace("dumate-scan", "sqlite3 exit=\(process.terminationStatus) bytes=\(data.count)")
+            return []
+        }
+        guard !data.isEmpty else { return [] }
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            islandTrace("dumate-scan", "unreadable json bytes=\(data.count)")
+            return []
+        }
+        return rows
     }
 
     private func scanCodeBuddySessions() -> [AgentSession] {

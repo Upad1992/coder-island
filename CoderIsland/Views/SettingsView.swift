@@ -1124,6 +1124,12 @@ struct SettingsView: View {
                         isAnimating: isActive,
                         colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
                     )
+                case .duMate:
+                    // TODO(dumate): borrowed sprite + blue tint, same scheme.
+                    CodeBuddyPixelChar(
+                        isAnimating: isActive,
+                        colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
+                    )
                 }
             }
             .scaleEffect(1.2)
@@ -1188,6 +1194,12 @@ struct SettingsView: View {
                             CodeBuddyPixelChar(
                                 isAnimating: isActive,
                                 colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
+                            )
+                        case .duMate:
+                            // TODO(dumate): borrowed sprite + blue tint, same scheme.
+                            CodeBuddyPixelChar(
+                                isAnimating: isActive,
+                                colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
                             )
                         }
                     }

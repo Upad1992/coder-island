@@ -9,6 +9,7 @@ enum AgentType: String, CaseIterable, Identifiable {
     case trae = "trae"
     case codeArts = "codearts"
     case workBuddy = "workbuddy"
+    case duMate = "dumate"
 
     var id: String { rawValue }
 
@@ -20,6 +21,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         case .trae: return "Trae"
         case .codeArts: return "CodeArts"
         case .workBuddy: return "WorkBuddy"
+        case .duMate: return "DuMate"
         }
     }
 }
@@ -55,6 +57,8 @@ extension AgentType {
     /// the blocking route is not verified yet (ADR 0008).
     /// WorkBuddy is a GUI with no hook for its question tool, so its state is
     /// polled and it can only notify and jump (ADR 0011).
+    /// DuMate embeds a forked opencode whose question tool keeps its pending
+    /// state in SQLite; the answer never leaves the GUI, so notify + jump only.
     var capabilities: Set<AgentCapability> {
         switch self {
         case .claudeCode: return [.notify, .approve, .jump]
@@ -63,6 +67,7 @@ extension AgentType {
         case .trae: return [.notify, .jump]
         case .codeArts: return [.notify, .approve, .jump]
         case .workBuddy: return [.notify, .jump]
+        case .duMate: return [.notify, .jump]
         }
     }
 }

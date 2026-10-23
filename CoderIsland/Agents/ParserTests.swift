@@ -995,6 +995,78 @@ enum ParserTests {
                     && defaults["capability.workbuddy.jump"] == true
             },
             LogicTestCase(
+                "Capability ceiling: DuMate can notify and jump but never approve",
+                note: "its question lives in opencode's database and the answer never leaves the GUI"
+            ) {
+                let caps = AgentType.duMate.capabilities
+                let defaults = AgentCapabilitySettings.defaultRegistrations
+                return caps == [.notify, .jump]
+                    && defaults["capability.dumate.approve"] == false
+                    && defaults["capability.dumate.jump"] == true
+            },
+            LogicTestCase(
+                "DuMate: a running question outranks the incomplete turn",
+                note: "the assistant message stays incomplete while the GUI waits, so order matters"
+            ) {
+                let now = Date()
+                let ms = now.timeIntervalSince1970 * 1000
+                let questions = """
+                [{"header":"插件通知测试","question":"选一项","options":[{"label":"A"},{"label":"B"}]},\
+                {"header":"第二问","question":"另一个问题"}]
+                """
+                let rows = AgentManager.parseDuMateSnapshot(
+                    questionRows: [[
+                        "session_id": "ses_1",
+                        "title": "会话标题",
+                        "questions": questions,
+                        "created": NSNumber(value: ms - 5000)
+                    ]],
+                    turnRows: [[
+                        "session_id": "ses_1",
+                        "title": "会话标题",
+                        "completed": NSNull(),
+                        "updated": NSNumber(value: ms - 4000)
+                    ]],
+                    launchedAt: now.addingTimeInterval(-3600),
+                    now: now
+                )
+                guard rows.count == 1, let row = rows.first else { return false }
+                return row.status == .waiting
+                    && row.question == "选一项 (1 of 2)"
+                    && row.header == "插件通知测试"
+            },
+            LogicTestCase(
+                "DuMate: turn lifecycle from the assistant message",
+                note: "no completed stamp = still running; a fresh one = just finished; a stale one = drop"
+            ) {
+                let now = Date()
+                let ms = now.timeIntervalSince1970 * 1000
+                func row(_ sessionId: String, completed: Any, ageSeconds: Double) -> [String: Any] {
+                    [
+                        "session_id": sessionId,
+                        "title": sessionId,
+                        "completed": completed,
+                        "updated": NSNumber(value: ms - ageSeconds * 1000)
+                    ]
+                }
+                let rows = AgentManager.parseDuMateSnapshot(
+                    questionRows: [],
+                    turnRows: [
+                        row("ses_run", completed: NSNull(), ageSeconds: 2),
+                        row("ses_fresh", completed: NSNumber(value: ms - 60_000), ageSeconds: 60),
+                        row("ses_stale", completed: NSNumber(value: ms - 900_000), ageSeconds: 900)
+                    ],
+                    launchedAt: now.addingTimeInterval(-3600),
+                    now: now
+                )
+                let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.sessionId, $0) })
+                guard byId.count == 2 else { return false }
+                return byId["ses_run"]?.status == .running
+                    && byId["ses_fresh"]?.status == .justFinished
+                    && byId["ses_fresh"]?.completionMarker?.hasPrefix("dumate-ses_fresh-") == true
+                    && byId["ses_stale"] == nil
+            },
+            LogicTestCase(
                 "Capability override narrows but never widens",
                 note: "a stale or hand-edited defaults value must not grant approve on a platform that cannot answer"
             ) {

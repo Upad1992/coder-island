@@ -628,6 +628,12 @@ struct IslandView: View {
                         isAnimating: false,
                         colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
                     )
+                case .duMate:
+                    // TODO(dumate): dedicated pixel character.
+                    CodeBuddyPixelChar(
+                        isAnimating: false,
+                        colorOverride: Color(red: 0.29, green: 0.51, blue: 0.96)
+                    )
                 }
             }
             .scaleEffect(0.9)
@@ -835,6 +841,7 @@ struct IslandView: View {
         case .trae:       return nil   // no usage source for Trae
         case .codeArts:   return nil   // no usage source for CodeArts
         case .workBuddy:  return nil   // no usage source for WorkBuddy
+        case .duMate:     return nil   // no usage source for DuMate
         }
     }
 
@@ -855,6 +862,9 @@ struct IslandView: View {
             return 0
         case .workBuddy:
             // Same: WorkBuddy exposes no usage data.
+            return 0
+        case .duMate:
+            // Same: DuMate exposes no usage data.
             return 0
         }
     }
@@ -1357,6 +1367,12 @@ struct PendingTabStrip: View {
                     isAnimating: false,
                     colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
                 )
+            case .duMate:
+                // TODO(dumate): dedicated pixel character.
+                CodeBuddyPixelChar(
+                    isAnimating: false,
+                    colorOverride: Color(red: 0.29, green: 0.51, blue: 0.96)
+                )
             }
         }
         .scaleEffect(0.8)
@@ -1497,6 +1513,12 @@ struct CompactSpriteAndIndicator: View {
                     CodeBuddyPixelChar(
                         isAnimating: isActive,
                         colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
+                    )
+                case .duMate:
+                    // TODO(dumate): dedicated pixel character.
+                    CodeBuddyPixelChar(
+                        isAnimating: isActive,
+                        colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
                     )
                 }
                 // Compact bar takes every sound event (no sessionId
