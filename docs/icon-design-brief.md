@@ -85,6 +85,7 @@ ardot 侧的当前稿在「最近连接的那个文件」的 `Page 1`，frame `A
 
 2026-10-23 之前 CodeBuddy 用的那枚，用户要求留着，后续加新 agent 时可能直接拿来用。
 原文件已随 refactor 删除，数据在这里和 `git show bd3181d^:CoderIsland/Views/AgentRowView.swift` 里。
+决策记录见 `docs/adr/0012-agent-icon-set.md`。
 
 `#` 填充、`.` 镂空，7×7，色 `#9C8CFF`（紫罗兰）：
 
