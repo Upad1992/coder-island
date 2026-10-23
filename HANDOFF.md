@@ -32,27 +32,25 @@
 3. 「等你授权」不可见（`permission` 表是规则不是队列）
 4. 卡片 5 项视觉参数 = 圆角 20 / 实底 `#141518` / 描边 `white .035` / 底部色晕按状态取色 / 按钮胶囊 12.5 medium
 
-## 3. 当前进行中：图标重画（**没进代码**）
+## 3. 图标重画：已完成并进代码（2026-10-23）
 
-用户提供了 Trae / WorkBuddy / DuMate / CodeBuddy 四张品牌图，要求把 7×7 像素精灵按它们重画。
-已在 ardot 里出了第一版，**用户认为还不够好**，要继续改。
+五枚 PX 精灵全部换成专属造型，`AgentRowView.swift` 的 `AgentGlyph` 一处定义数据与颜色，
+28 处 `TODO(trae|codearts|workbuddy|dumate)` 全部消失，`BUILD SUCCEEDED`。
 
-- **约束、当前五套矩阵、我自己看出的 5 个不足、交付格式、ardot 两个坑**：
-  全部在 `docs/icon-design-brief.md`。改设计前先读它，不要重新推导约束。
-- ardot 里的稿子在「最近连接的那个文件」的 `Page 1`，frame `Agent Icons · 7×7`；
-  新会话先 `fetch_editor_state` 确认连的是哪个文件（连接换过，旧稿不在当前连接上）
-- 设计定稿后的落点：每个角色一个 `struct` 放进 `AgentRowView.swift`（不新建 .swift），
-  走同一个 `PixelCharEngine`，替换 21 处 `TODO(trae|codearts|dumate)`
+- 定稿矩阵、每个角色的身份点、**这一轮排掉的六个方向**都在 `docs/icon-design-brief.md §2–§3`，
+  要再改先读它，别重复走死路（尤其 trae 的菱形和 dumate 的圆脸，一共试了七版）。
+- ardot 里的对照稿还在：`Page 1` → frame `Agent Icons · 7×7`（只剩 A 组；
+  外部平台那一组 `B · 外部平台 round2` 已按用户要求删除）。
+- 待办：装上 app 后肉眼验收 16pt / 13pt 两档（合成点击碰不到刘海面板，只能人看）。
 
 ## 4. 接下来的任务（按建议顺序）
 
 | 序 | 任务 | 位置 | 状态 |
 |---|---|---|---|
-| 1 | 继续改图标（5 个不足见 brief §3） | `docs/icon-design-brief.md` | 进行中 |
-| 2 | 图标定稿后写进代码 | `AgentRowView.swift` + 21 处占位 | 未开始 |
-| 3 | CodeArts 卡量过大 | `docs/codearts-investigation.md §11` | 有意不修（不改用户配置） |
-| 4 | Warp / Ghostty 跳回 | `docs/known-gaps.md` | 卡在 OSC 标题被 TUI 覆盖 |
-| 5 | 合并 `stable` + 打 tag | —— | **只有用户能做** |
+| 1 | 装 app 后肉眼验收新图标 | `ditto` 装 → 看会话行与紧凑条 | 待用户验收 |
+| 2 | CodeArts 卡量过大 | `docs/codearts-investigation.md §11` | 有意不修（不改用户配置） |
+| 3 | Warp / Ghostty 跳回 | `docs/known-gaps.md` | 卡在 OSC 标题被 TUI 覆盖 |
+| 4 | 合并 `stable` + 打 tag | —— | **只有用户能做** |
 
 ## 5. 已核事实与参考落点
 
