@@ -1112,24 +1112,13 @@ struct SettingsView: View {
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 case .trae:
-                    // TODO(trae): dedicated pixel character — borrowing CodeBuddy's until designed.
-                    CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                    GlyphPixelChar(glyph: .trae, isAnimating: isActive, colorOverride: waitingColor)
                 case .codeArts:
-                    // TODO(codearts): dedicated pixel character — borrowing CodeBuddy's until designed.
-                    CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                    GlyphPixelChar(glyph: .codeArts, isAnimating: isActive, colorOverride: waitingColor)
                 case .workBuddy:
-                    // TODO(workbuddy): see ADR 0011 — borrowed sprite plus the
-                    // same teal tint the real row uses.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
-                    )
+                    GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
-                    // TODO(dumate): borrowed sprite + blue tint, same scheme.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
-                    )
+                    GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
                 }
             }
             .scaleEffect(1.2)
@@ -1184,23 +1173,13 @@ struct SettingsView: View {
                         case .codebuddy:
                             CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                         case .trae:
-                            // TODO(trae): dedicated pixel character — borrowing CodeBuddy's until designed.
-                            CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                            GlyphPixelChar(glyph: .trae, isAnimating: isActive, colorOverride: waitingColor)
                         case .codeArts:
-                            // TODO(codearts): dedicated pixel character — borrowing CodeBuddy's until designed.
-                            CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
+                            GlyphPixelChar(glyph: .codeArts, isAnimating: isActive, colorOverride: waitingColor)
                         case .workBuddy:
-                            // TODO(workbuddy): borrowed sprite + teal tint, ADR 0011.
-                            CodeBuddyPixelChar(
-                                isAnimating: isActive,
-                                colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
-                            )
+                            GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                         case .duMate:
-                            // TODO(dumate): borrowed sprite + blue tint, same scheme.
-                            CodeBuddyPixelChar(
-                                isAnimating: isActive,
-                                colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
-                            )
+                            GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
                         }
                     }
                     .pulsingOpacity(enabled: spritePulse)

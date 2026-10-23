@@ -17,6 +17,7 @@
 |---|---|---|---|---|
 | `Yes` | 权限卡 | `allow` | 该次调用执行 | 撤卡 |
 | `Yes, and don't ask again` | 权限卡 | `allow` + `updatedPermissions` | 执行，并写入一条允许规则 | 撤卡 |
+| `Yes, and let auto mode review the rest` | 权限卡（仅 Claude） | `allow` + `updatedPermissions[{type:"setMode", mode:"auto", destination:"session"}]` | 执行，且这个会话之后的调用交给 auto mode 的分类器 | 撤卡 |
 | `No` | 权限卡 | `deny` + 拒绝原因 | 该次调用不执行 | 撤卡 |
 | 选项 | 提问卡 | 选项文本 | 作为该问题的答案返回 | 撤卡 |
 | 勾选后提交 | 提问卡（多选） | 所选标签以 `", "` 连接 | 同上 | 撤卡 |

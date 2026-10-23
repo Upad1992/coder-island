@@ -8,8 +8,16 @@
 - **卡片在三种情形下会滞留到 TTL**：终端里作答、终端里点拒绝、按 Esc 中断。
   根因同一个——Claude 的 `PermissionRequest` 不带 `tool_use_id`，事后没有可信信号把「这次调用结束了」
   关联回那张卡；引入间接信号（读转录、Stop 事件）正是 ADR 0006 否掉的方案。不修是**有意的**。
-- **卡片不支持「Yes, and switch to auto mode」**（SRS 7.3）。没做的原因：没验证过 hook 返回里如何
-  表达模式切换，也没有用户实际提出需要。
+- **auto mode 那行没有真机验证过**：`setMode` 的 schema 是从 2.1.308 的二进制里读出来的
+  （`updatedPermissions` 元素类型 + `mode`/`destination` 枚举），但「hook 回包里的 `setMode`
+  真的会被应用」还没有一次实测。用户 2026-10-23 决定"后续遇到再测"，测法如下：
+  1. 换到**不在 `trustedDirectories`** 的项目，起 Claude 会话跑一个会问的命令；
+  2. 卡上点第三行「Yes, and let auto mode review the rest」；
+  3. **判据是后续调用**：再跑两个会问的命令都不出卡才算通过。当次调用继续执行只证明
+     `behavior: allow` 生效，不能当作通过；
+  4. 反证成立（后续照旧出卡）说明 CLI 忽略 `updatedPermissions`，这行按钮要么删掉，
+     要么把文案改成「仅这一次」；
+  5. 顺带确认 `~/.claude/settings.json` 没被写（`destination` 是 `session`，不该落盘）。
 
 ## CodeBuddy
 
@@ -22,12 +30,9 @@
 
 - **抓不到「等用户回答」**：只做「一轮结束」，卡片文案必须保持中性（「这一轮结束了」）。
   取舍见 `docs/adr/0004`。
-- **`TODO(trae)` 共 7 处**：等阶段 6 定稿配色后再换专用像素角色。
 
 ## CodeArts
 
-- **`TODO(codearts)` 共 7 处**：暂借 CodeBuddy 的像素角色并染蓝（列与行两处配色），
-  等定稿配色后再换专用角色。与 Trae 同一个套路，不新增第三种占位机制。
 - **Warp / Ghostty / Terminal 的跳回没接**：这三家靠「往 tty 写 OSC 标题再由 AX 读」，
   TUI 会覆盖标题。iTerm2 走 AppleScript，2026-10-22 实测能跳到正确标签页。
 - **默认配置下几乎每个工具调用都出卡**：`codearts_cli.json` 没有 permission 规则时，

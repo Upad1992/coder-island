@@ -861,6 +861,12 @@ class NotchWindowViewModel: ObservableObject {
         respondPermissionDeferred(id: id, decision: .allowAlways)
     }
 
+    /// Allow this call and switch the session to auto mode (`setMode` with
+    /// `destination: session`, so nothing is written to the user's settings).
+    func allowPermissionAutoMode(_ id: String) {
+        respondPermissionDeferred(id: id, decision: .allowAutoMode)
+    }
+
     func denyPermission(_ id: String, message: String = "") {
         respondPermissionDeferred(id: id, decision: .deny, message: message)
     }

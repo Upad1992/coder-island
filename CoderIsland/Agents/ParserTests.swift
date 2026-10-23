@@ -1075,6 +1075,26 @@ enum ParserTests {
                     && AgentCapabilitySettings.resolve(.notify, for: .codex, stored: nil) == true
             },
             LogicTestCase(
+                "Auto mode rides on the same updatedPermissions channel",
+                note: "claude 2.1.308 accepts {type:setMode, mode:auto, destination:session} on a PermissionRequest decision; session keeps it out of settings"
+            ) {
+                let json = HookServer.buildPermissionHookOutput(
+                    decision: .allowAutoMode,
+                    suggestion: nil,
+                    origin: .claude
+                )
+                guard let data = json.data(using: .utf8),
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let specific = root["hookSpecificOutput"] as? [String: Any],
+                      let decision = specific["decision"] as? [String: Any],
+                      let updates = decision["updatedPermissions"] as? [[String: Any]],
+                      let first = updates.first else { return false }
+                return decision["behavior"] as? String == "allow"
+                    && first["type"] as? String == "setMode"
+                    && first["mode"] as? String == "auto"
+                    && first["destination"] as? String == "session"
+            },
+            LogicTestCase(
                 "Deny reason keeps its context on CodeBuddy only",
                 note: "CodeBuddy replaces its default reason with ours, so a bare instruction looks like a tool failure"
             ) {

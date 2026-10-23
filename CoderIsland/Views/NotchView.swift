@@ -611,29 +611,13 @@ struct IslandView: View {
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: false)
                 case .trae:
-                    // TODO(trae): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.55, green: 0.34, blue: 0.95)
-                    )
+                    GlyphPixelChar(glyph: .trae, isAnimating: false)
                 case .codeArts:
-                    // TODO(codearts): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.13, green: 0.55, blue: 0.84)
-                    )
+                    GlyphPixelChar(glyph: .codeArts, isAnimating: false)
                 case .workBuddy:
-                    // TODO(workbuddy): dedicated pixel character (ADR 0011).
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
-                    )
+                    GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
                 case .duMate:
-                    // TODO(dumate): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.29, green: 0.51, blue: 0.96)
-                    )
+                    GlyphPixelChar(glyph: .duMate, isAnimating: false)
                 }
             }
             .scaleEffect(0.9)
@@ -1021,6 +1005,26 @@ struct SessionCard: View {
         hasAsk || pendingPermission != nil
     }
 
+    // MARK: Card surface — `docs/design-spec.md` §2
+    //
+    // A solid fill plus a bottom colour wash. The wash is an explicit RGB with
+    // opacity, never white-at-low-alpha over black: the compositor eats that
+    // (AGENTS.md §7.1 item 7). Colour carries the state, so the card never
+    // needs a tinted background.
+    private let cardCorner: CGFloat = 20
+    private let cardFill = Color(red: 0.078, green: 0.082, blue: 0.094)         // #141518
+    private let cardFillHovered = Color(red: 0.102, green: 0.106, blue: 0.125)  // #1A1B20
+
+    private var cardGlow: Color {
+        switch session.status {
+        case .waiting:              return Color(red: 0.96, green: 0.65, blue: 0.14).opacity(0.42)
+        case .running:              return Color(red: 0.13, green: 0.83, blue: 0.93).opacity(0.38)
+        case .justFinished, .done:  return Color(red: 0.20, green: 0.83, blue: 0.60).opacity(0.50)
+        case .error:                return Color(red: 0.96, green: 0.31, blue: 0.37).opacity(0.55)
+        case .idle:                 return Color.white.opacity(0.08)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Button {
@@ -1044,6 +1048,7 @@ struct SessionCard: View {
                     request: perm,
                     onAllow: { viewModel.allowPermission(perm.id) },
                     onAllowAlways: { viewModel.allowPermissionAlways(perm.id) },
+                    onAllowAutoMode: { viewModel.allowPermissionAutoMode(perm.id) },
                     onDeny: { viewModel.denyPermission(perm.id) },
                     onCancel: { viewModel.cancelPermission(perm.id) }
                 )
@@ -1087,12 +1092,21 @@ struct SessionCard: View {
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isHovered ? Color.white.opacity(0.06) : Color.clear)
+            RoundedRectangle(cornerRadius: cardCorner)
+                .fill(isHovered ? cardFillHovered : cardFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: cardCorner)
+                        .fill(RadialGradient(
+                            gradient: Gradient(colors: [cardGlow, cardGlow.opacity(0)]),
+                            center: UnitPoint(x: 0.5, y: 1.3),
+                            startRadius: 0,
+                            endRadius: 280
+                        ))
+                )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(hasAttentionCard ? Color.white.opacity(0.15) : Color.clear, lineWidth: 1)
+            RoundedRectangle(cornerRadius: cardCorner)
+                .stroke(Color.white.opacity(0.035), lineWidth: 1)
         )
         .onHover { isHovered = $0 }
         .retiringCard(isRetiring)
@@ -1350,29 +1364,13 @@ struct PendingTabStrip: View {
             case .codebuddy:
                 CodeBuddyPixelChar(isAnimating: false)
             case .trae:
-                // TODO(trae): dedicated pixel character.
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.55, green: 0.34, blue: 0.95)
-                )
+                GlyphPixelChar(glyph: .trae, isAnimating: false)
             case .codeArts:
-                // TODO(codearts): dedicated pixel character.
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.13, green: 0.55, blue: 0.84)
-                )
+                GlyphPixelChar(glyph: .codeArts, isAnimating: false)
             case .workBuddy:
-                // TODO(workbuddy): dedicated pixel character (ADR 0011).
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
-                )
+                GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
             case .duMate:
-                // TODO(dumate): dedicated pixel character.
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.29, green: 0.51, blue: 0.96)
-                )
+                GlyphPixelChar(glyph: .duMate, isAnimating: false)
             }
         }
         .scaleEffect(0.8)
@@ -1495,31 +1493,13 @@ struct CompactSpriteAndIndicator: View {
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 case .trae:
-                    // TODO(trae): dedicated pixel character. Tinted for now so
-                    // it doesn't read as a second CodeBuddy row.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.55, green: 0.34, blue: 0.95)
-                    )
+                    GlyphPixelChar(glyph: .trae, isAnimating: isActive, colorOverride: waitingColor)
                 case .codeArts:
-                    // TODO(codearts): dedicated pixel character. Tinted for now
-                    // so it doesn't read as a second CodeBuddy row.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.13, green: 0.55, blue: 0.84)
-                    )
+                    GlyphPixelChar(glyph: .codeArts, isAnimating: isActive, colorOverride: waitingColor)
                 case .workBuddy:
-                    // TODO(workbuddy): dedicated pixel character (ADR 0011).
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
-                    )
+                    GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
-                    // TODO(dumate): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
-                    )
+                    GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
                 }
                 // Compact bar takes every sound event (no sessionId
                 // filter) since whichever session fires we want the
