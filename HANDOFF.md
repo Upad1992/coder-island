@@ -7,9 +7,8 @@
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`，`HEAD` = `93d13e1`；**比 `stable` 多 4 个提交**
-  （3 篇文档 + DuMate 接入），未 push、未打 tag —— 合入与打 tag 是用户的事
-- 上一枚 tag 仍是 `v0.7-workbuddy`（= 当前 `stable`）
+- 分支 `feat/multi-agent-notch`，`HEAD` = `b6288b1`；`stable` 已快进到同一提交并打 tag
+  **`v0.8-dumate`**，两者当前一致，仍未 push（远端停在 `origin/feat/multi-agent-notch` 的旧位置）
 - 回归 **60/60**（2026-10-23 10:49，含 3 条新 DuMate 断言）；`BUILD SUCCEEDED`
 - 已安装 app = 当前 HEAD 的 Debug 构建（`ditto` 原地覆盖，二进制 10:47）；
   运行中的实例用 `pgrep -x "Coder Island"` 查
