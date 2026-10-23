@@ -47,7 +47,6 @@
   内嵌 opencode 的进程内存里。所以卡片只覆盖 `question` 工具，文案不能写「等你授权」。
   考证见 `docs/workbuddy-dumate-investigation.md §8.3`。
 - **提问卡只读**：答案是 GUI 里一个 promise，库里写不回去；点击只能把 DuMate 激活到前台（降级跳回）。
-- **`TODO(dumate)` 共 7 处**：暂借 CodeBuddy 的像素角色并染百度蓝，等定稿配色后换专用角色。
 
 ## 跳回
 
@@ -64,4 +63,3 @@
 
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 取数组 `.first`。CodeBuddy 上因串行
   可能永远触发不了；Claude 是否并行仍未验，别按「已确认」对待。
-- **`ask` 动作曾被误判为「平台串台」**：2026-10-22 已查明是合成请求，判据见 AGENTS §7.1 第 19 条。
