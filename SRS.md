@@ -598,11 +598,11 @@
 
 | # | 任务 | 涉及文件 | 验收标准 |
 |---|------|---------|---------|
-| 6.1 | 浅克隆参考仓库到独立目录，提取设计参数产出 `design-spec.md` | — | 设计参数表完整 |
-| 6.2 | 按设计参数调整卡片样式（圆角、颜色、字体、毛玻璃） | Views/*.swift | 观感接近参考 |
-| 6.3 | 卡片**作废**时的轻量反馈（待定，见下） | Views/*.swift | — |
-| 6.4 | 权限卡的 `×` 语义与外观（待定，见下） | Views/PermissionView.swift | — |
-| 6.5 | 只读提问卡与可作答卡的视觉区分（待定，见下） | Views/PermissionView.swift | — |
+| 6.1 | ✅ 已完成：浅克隆参考仓库，提取设计参数 → `docs/design-spec.md`（`418c5ad`） | — | 设计参数表完整，含 8 维对照与「参考源没有毛玻璃」的裁定请求 |
+| 6.2 | 按设计参数调整卡片样式（圆角、颜色、字体） | Views/*.swift | **卡在裁定上**：`design-spec.md §0` 给出 5 项具体差距（圆角 12→20、实底 `#141518` + 底部径向色晕、按钮改胶囊、字重 13 semibold→12.5 medium 等），但「毛玻璃 vs 纯黑」与 `SRS.md:169` 冲突，须用户先定 |
+| 6.3 | ✅ 已完成（`392aed2`）：作废时先降到 45% 不透明度、0.15s easeOut，再移除；同时关掉命中测试，连点不会二次提交 | Views/*.swift | 见 `NotchView.swift` 的 `RetiringCardModifier` |
+| 6.4 | ✅ 已完成（`392aed2`）：`PermissionBannerView` 的 `×` tooltip 按平台分文案——Claude 说「只关掉这张卡」，CodeBuddy 说「转到终端回答」 | Views/PermissionView.swift | 见 `dismissHelp` 的注释（引 SRS 6.4 与 2026-10-21 实测） |
+| 6.5 | ✅ 已完成（`392aed2`）：只读卡的选项走 `ReadOnlyOptionRow`（无编号、无悬停底色、无按钮外观），整张卡一个「去终端回答」的动作 | Views/PermissionView.swift | 与 6.3/6.4 同一次提交，未再改样式 |
 
 6.3 记录（2026-10-21 设计会话定的方向，暂不做）：卡片因作废而消失时完全静默，用户可能
 误以为是自己点错了。候选做法是**先短暂变灰/显示「已关闭」，再移除**（几百毫秒），而不是
@@ -627,7 +627,7 @@ terminal instead"）在 Claude 上是错的。动作对照见 `docs/card-actions
 | 7.1 | ✅ 调研 CodeArts CLI 的 hook/通知机制 | — | 见 `docs/codearts-investigation.md`（§0 是被推翻的旧结论，§9 是实现后实测，§10 是四层验收） |
 | 7.2 | ✅ 弹卡 + 就地批准 + 跳转（走 `permission.ask` 阻塞式路线） | Plugin + HookServer.swift + AgentStatus.swift | 允许/拒绝、100 秒退回 TUI、iTerm2 跳回都已真机验收；代价与路线见 `docs/adr/0008` |
 | 7.3 | 评估卡片是否支持 Claude 的「Yes, and switch to auto mode」选项 | PermissionView.swift + HookServer.swift | 先确认 hook 能否回传权限模式变更；不能则明确记录为不支持 |
-| 7.4 | 让 Claude 的 hook 脚本上报父进程 pid（`$PPID` 即 agent 进程），会话身份改由 pid 绑定 | HookInstaller.swift + HookServer.swift + AgentManager.swift | 同目录多 agent 且其中一个执行 `/clear` 后，卡片仍能正确落到对应会话；不再依赖「取最新 jsonl」猜测 |
+| 7.4 | ✅ **已完成**：hook 脚本上报 `$PPID`，会话身份由 pid 绑定。`ConversationOwner` 落在 `~/.coder-island/cache/conversation-owners.json`，扫描时 `conversationForPid` 取「该 pid 最近报告的会话」，没有报告才退回 session 文件里的 id | `HookInstaller.swift` + `HookServer.swift` + `AgentManager.swift` | ✅ 三条逻辑断言（后报告的赢 / 别的进程报告的会话不认领 / 无报告用 session id）。**唯一残留**：Cursor / VS Code 里的内嵌 Claude 没有 session 文件，仍按 cwd 取最新 jsonl 读状态（身份是 `embedded-claude-<pid>`，已绑 pid，但状态可能读到同目录别的会话） |
 
 ---
 
