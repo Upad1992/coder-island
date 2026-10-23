@@ -3,5 +3,9 @@
     "allow": [
       "Bash(grep -E '\\\\.\\(json|yaml|yml\\)$')"
     ]
-  }
+  },
+  "enabledMcpjsonServers": [
+    "codegraph"
+  ],
+  "enableAllProjectMcpServers": true
 }
