@@ -89,37 +89,17 @@ struct AgentRowView: View {
                         CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                             .opacity(isDimmed ? 0.5 : 1)
                     case .trae:
-                        // TODO(trae): dedicated pixel character. Until then, tint
-                        // CodeBuddy's sprite with Trae's brand purple so the two
-                        // rows don't look identical.
-                        CodeBuddyPixelChar(
-                            isAnimating: isActive,
-                            colorOverride: waitingColor ?? Color(red: 0.55, green: 0.34, blue: 0.95)
-                        )
-                        .opacity(isDimmed ? 0.5 : 1)
+                        GlyphPixelChar(glyph: .trae, isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     case .codeArts:
-                        // TODO(codearts): dedicated pixel character. Same
-                        // borrowing trick, tinted blue so it isn't a third lookalike.
-                        CodeBuddyPixelChar(
-                            isAnimating: isActive,
-                            colorOverride: waitingColor ?? Color(red: 0.13, green: 0.55, blue: 0.84)
-                        )
-                        .opacity(isDimmed ? 0.5 : 1)
+                        GlyphPixelChar(glyph: .codeArts, isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     case .workBuddy:
-                        // TODO(workbuddy): see ADR 0011 — borrowed sprite, teal
-                        // brand tint so it never reads as another agent's row.
-                        CodeBuddyPixelChar(
-                            isAnimating: isActive,
-                            colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
-                        )
-                        .opacity(isDimmed ? 0.5 : 1)
+                        GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     case .duMate:
-                        // TODO(dumate): borrowed sprite, blue brand tint.
-                        CodeBuddyPixelChar(
-                            isAnimating: isActive,
-                            colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
-                        )
-                        .opacity(isDimmed ? 0.5 : 1)
+                        GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -314,16 +294,11 @@ struct SessionStatusIndicator: View {
         switch session.agentType {
         case .claudeCode: return Color(red: 0.85, green: 0.52, blue: 0.35)
         case .codex:      return Color(red: 0.25, green: 0.65, blue: 0.38)
-        case .codebuddy:  return Color(red: 0.61, green: 0.55, blue: 1.00)
-        // TODO(trae): placeholder brand purple — revisit with the pixel character.
-        case .trae:       return Color(red: 0.55, green: 0.34, blue: 0.95)
-        // TODO(codearts): placeholder brand blue — revisit with the pixel character.
-        case .codeArts:   return Color(red: 0.13, green: 0.55, blue: 0.84)
-        // TODO(workbuddy): placeholder teal — same borrowing scheme, see ADR 0011
-        // for the one place to change once the icon set is unified.
-        case .workBuddy:  return Color(red: 0.10, green: 0.72, blue: 0.65)
-        // TODO(dumate): placeholder brand blue — same borrowing scheme.
-        case .duMate:     return Color(red: 0.29, green: 0.51, blue: 0.96)
+        case .codebuddy:  return AgentGlyph.codeBuddy.idleColor
+        case .trae:       return AgentGlyph.trae.idleColor
+        case .codeArts:   return AgentGlyph.codeArts.idleColor
+        case .workBuddy:  return AgentGlyph.workBuddy.idleColor
+        case .duMate:     return AgentGlyph.duMate.idleColor
         }
     }
 
@@ -865,59 +840,138 @@ struct CodexPixelChar: View {
     }
 }
 
-// MARK: - CodeBuddy Pixel Character (eared head with two eye holes)
+// MARK: - Shared glyph sprites
 
-/// Derived from CodeBuddy's app icon: an asymmetric, wedge-shaped creature
-/// with two pointed ears and two white capsule eyes tilted about 20°. At the
-/// 20 pt row size that tilt collapses into a diagonal smear, so this sprite
-/// keeps the ears (the other two sprites have none) and levels the eyes for
-/// legibility. The eye tilt is deliberately traded away — see
-/// `/tmp/cb-sprite/` for the rendered comparison.
+/// Pixel data for the five brand-tinted agents. Every glyph is 7×7 and
+/// single-colour, so identity has to survive on silhouette alone at 13–16 pt.
 ///
-/// Grid: 7 wide × 7 tall. Tweak pixel positions in pixel-editor.html.
-struct CodeBuddyPixelChar: View {
+/// Eyes come in two flavours and the blink below has to know which:
+/// **islands** floating inside a hollow body (CodeBuddy's cat, Trae's frame)
+/// get erased to blink, while **holes** punched in a solid head (WorkBuddy)
+/// get filled.
+enum AgentGlyph: Equatable {
+    case codeBuddy
+    case trae
+    case codeArts
+    case workBuddy
+    case duMate
+
+    /// Filled cells. Everything absent is transparent, which is how eyes and
+    /// mouths read — PixelCharEngine paints one colour and nothing else.
+    var pixels: [(Int, Int)] {
+        switch self {
+        case .codeBuddy:
+            // Cat head: pointed ears, hollow face, two island eyes.
+            return [
+                (1,0),(5,0),
+                (1,1),(2,1),(4,1),(5,1),
+                (0,2),(6,2),
+                (0,3),(2,3),(4,3),(6,3),
+                (0,4),(6,4),
+                (0,5),(1,5),(5,5),(6,5),
+                (1,6),(2,6),(3,6),(4,6),(5,6),
+            ]
+        case .trae:
+            // Window frame with two eye bars. Trae's mark is a frame, not a
+            // creature, so the closed rectangle carries the identity.
+            return [
+                (0,0),(1,0),(2,0),(3,0),(4,0),(5,0),(6,0),
+                (0,1),(6,1),
+                (0,2),(2,2),(4,2),(6,2),
+                (0,3),(2,3),(4,3),(6,3),
+                (0,4),(6,4),
+                (0,5),(6,5),
+                (0,6),(1,6),(2,6),(3,6),(4,6),(5,6),(6,6),
+            ]
+        case .codeArts:
+            // A narrow "8". One cell narrower than the frames on purpose so
+            // its outline never reads as a second window.
+            return [
+                (2,0),(3,0),(4,0),
+                (1,1),(5,1),
+                (1,2),(5,2),
+                (2,3),(3,3),(4,3),
+                (1,4),(5,4),
+                (1,5),(5,5),
+                (2,6),(3,6),(4,6),
+            ]
+        case .workBuddy:
+            // Robot head: two antenna stubs, a wide eye pair, a mouth.
+            return [
+                (1,0),(5,0),
+                (1,1),(5,1),
+                (0,2),(1,2),(2,2),(3,2),(4,2),(5,2),(6,2),
+                (0,3),(3,3),(6,3),
+                (0,4),(1,4),(2,4),(3,4),(4,4),(5,4),(6,4),
+                (0,5),(1,5),(5,5),(6,5),
+                (0,6),(1,6),(2,6),(3,6),(4,6),(5,6),(6,6),
+            ]
+        case .duMate:
+            // Capital H (Huawei). Two-cell strokes — a single cell turns into
+            // a wireframe once the glow eats the edges.
+            return [
+                (0,0),(1,0),(5,0),(6,0),
+                (0,1),(1,1),(5,1),(6,1),
+                (0,2),(1,2),(5,2),(6,2),
+                (0,3),(1,3),(2,3),(3,3),(4,3),(5,3),(6,3),
+                (0,4),(1,4),(5,4),(6,4),
+                (0,5),(1,5),(5,5),(6,5),
+                (0,6),(1,6),(5,6),(6,6),
+            ]
+        }
+    }
+
+    /// Cells toggled for ~120 ms per blink. Empty means the glyph has no eyes.
+    var blinkCells: [(Int, Int)] {
+        switch self {
+        case .codeBuddy: return [(2,3),(4,3)]
+        case .trae:      return [(2,2),(4,2),(2,3),(4,3)]
+        case .workBuddy: return [(1,3),(2,3),(4,3),(5,3)]
+        case .codeArts, .duMate: return []
+        }
+    }
+
+    /// True when the eyes are holes that get filled; false when they are
+    /// islands that get erased.
+    var blinkFills: Bool { self == .workBuddy }
+
+    /// Resting colour. Also feeds the row's status indicator so the dot and
+    /// the sprite never disagree.
+    var idleColor: Color {
+        switch self {
+        case .codeBuddy: return Color(red: 0.10, green: 0.72, blue: 0.65)
+        case .trae:      return Color(red: 0.55, green: 0.34, blue: 0.95)
+        case .codeArts:  return Color(red: 0.13, green: 0.55, blue: 0.86)
+        case .workBuddy: return Color(red: 0.91, green: 0.58, blue: 0.29)
+        case .duMate:    return Color(red: 0.88, green: 0.42, blue: 0.62)
+        }
+    }
+}
+
+/// Renders one `AgentGlyph` through the shared engine and owns the blink
+/// cadence every sprite uses (4–6 s apart, 120 ms closed).
+struct GlyphPixelChar: View {
+    let glyph: AgentGlyph
     let isAnimating: Bool
     var colorOverride: Color? = nil
     var showGlow: Bool = true
     @State private var blinkActive = false
     @State private var blinkGeneration = 0
 
-    /// Body pixels. The two eye holes at (2,3) and (4,3) are intentionally
-    /// absent so the panel background shows through — PixelCharEngine paints
-    /// a single colour, so eyes have to be negative space (same trick the
-    /// Claude sprite uses).
-    private static let bodyPixels: [(Int, Int)] = [
-        // Row 0 — ear tips
-        (1,0),                  (5,0),
-        // Row 1
-        (1,1),(2,1),      (4,1),(5,1),
-        // Row 2 — full width
-        (0,2),(1,2),(2,2),(3,2),(4,2),(5,2),(6,2),
-        // Row 3 — holes at (2,3) and (4,3) are the eyes
-        (0,3),(1,3),      (3,3),      (5,3),(6,3),
-        // Row 4 — full width
-        (0,4),(1,4),(2,4),(3,4),(4,4),(5,4),(6,4),
-        // Row 5
-        (1,5),(2,5),(3,5),(4,5),(5,5),
-        // Row 6
-        (2,6),(3,6),(4,6),
-    ]
-
-    /// Closed-eye pixels: fill the two holes for ~120 ms so the sprite reads
-    /// as blinking rather than as a pair of static dots.
-    private static let closedEyePixels: [(Int, Int)] = [(2,3), (4,3)]
-
     private var allPixels: [(Int, Int)] {
-        blinkActive ? Self.bodyPixels + Self.closedEyePixels : Self.bodyPixels
+        guard blinkActive else { return glyph.pixels }
+        if glyph.blinkFills { return glyph.pixels + glyph.blinkCells }
+        return glyph.pixels.filter { cell in
+            !glyph.blinkCells.contains { $0.0 == cell.0 && $0.1 == cell.1 }
+        }
     }
 
     var body: some View {
         PixelCharEngine(
             isAnimating: isAnimating,
             colorOverride: colorOverride,
-            idleColor: Color(red: 0.61, green: 0.55, blue: 1.00),
+            idleColor: glyph.idleColor,
             gridWidth: 7,
-            gridHeight: 7,
             bobAmount: -1.0,
             bobDuration: 0.30,
             pixels: allPixels,
@@ -934,7 +988,7 @@ struct CodeBuddyPixelChar: View {
     private func startBlink() {
         blinkGeneration += 1
         blinkActive = false
-        guard colorOverride == nil else { return }
+        guard colorOverride == nil, !glyph.blinkCells.isEmpty else { return }
         scheduleNextBlink(generation: blinkGeneration)
     }
 
@@ -949,5 +1003,25 @@ struct CodeBuddyPixelChar: View {
                 self.scheduleNextBlink(generation: generation)
             }
         }
+    }
+}
+
+// MARK: - CodeBuddy Pixel Character
+
+/// CodeBuddy's mark is a cat: pointed ears, a hollow face and two eyes
+/// floating inside it. Kept as its own name because every call site already
+/// says `CodeBuddyPixelChar`.
+struct CodeBuddyPixelChar: View {
+    let isAnimating: Bool
+    var colorOverride: Color? = nil
+    var showGlow: Bool = true
+
+    var body: some View {
+        GlyphPixelChar(
+            glyph: .codeBuddy,
+            isAnimating: isAnimating,
+            colorOverride: colorOverride,
+            showGlow: showGlow
+        )
     }
 }

@@ -611,29 +611,13 @@ struct IslandView: View {
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: false)
                 case .trae:
-                    // TODO(trae): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.55, green: 0.34, blue: 0.95)
-                    )
+                    GlyphPixelChar(glyph: .trae, isAnimating: false)
                 case .codeArts:
-                    // TODO(codearts): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.13, green: 0.55, blue: 0.84)
-                    )
+                    GlyphPixelChar(glyph: .codeArts, isAnimating: false)
                 case .workBuddy:
-                    // TODO(workbuddy): dedicated pixel character (ADR 0011).
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
-                    )
+                    GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
                 case .duMate:
-                    // TODO(dumate): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: false,
-                        colorOverride: Color(red: 0.29, green: 0.51, blue: 0.96)
-                    )
+                    GlyphPixelChar(glyph: .duMate, isAnimating: false)
                 }
             }
             .scaleEffect(0.9)
@@ -1380,29 +1364,13 @@ struct PendingTabStrip: View {
             case .codebuddy:
                 CodeBuddyPixelChar(isAnimating: false)
             case .trae:
-                // TODO(trae): dedicated pixel character.
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.55, green: 0.34, blue: 0.95)
-                )
+                GlyphPixelChar(glyph: .trae, isAnimating: false)
             case .codeArts:
-                // TODO(codearts): dedicated pixel character.
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.13, green: 0.55, blue: 0.84)
-                )
+                GlyphPixelChar(glyph: .codeArts, isAnimating: false)
             case .workBuddy:
-                // TODO(workbuddy): dedicated pixel character (ADR 0011).
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.10, green: 0.72, blue: 0.65)
-                )
+                GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
             case .duMate:
-                // TODO(dumate): dedicated pixel character.
-                CodeBuddyPixelChar(
-                    isAnimating: false,
-                    colorOverride: Color(red: 0.29, green: 0.51, blue: 0.96)
-                )
+                GlyphPixelChar(glyph: .duMate, isAnimating: false)
             }
         }
         .scaleEffect(0.8)
@@ -1525,31 +1493,13 @@ struct CompactSpriteAndIndicator: View {
                 case .codebuddy:
                     CodeBuddyPixelChar(isAnimating: isActive, colorOverride: waitingColor)
                 case .trae:
-                    // TODO(trae): dedicated pixel character. Tinted for now so
-                    // it doesn't read as a second CodeBuddy row.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.55, green: 0.34, blue: 0.95)
-                    )
+                    GlyphPixelChar(glyph: .trae, isAnimating: isActive, colorOverride: waitingColor)
                 case .codeArts:
-                    // TODO(codearts): dedicated pixel character. Tinted for now
-                    // so it doesn't read as a second CodeBuddy row.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.13, green: 0.55, blue: 0.84)
-                    )
+                    GlyphPixelChar(glyph: .codeArts, isAnimating: isActive, colorOverride: waitingColor)
                 case .workBuddy:
-                    // TODO(workbuddy): dedicated pixel character (ADR 0011).
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.10, green: 0.72, blue: 0.65)
-                    )
+                    GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
-                    // TODO(dumate): dedicated pixel character.
-                    CodeBuddyPixelChar(
-                        isAnimating: isActive,
-                        colorOverride: waitingColor ?? Color(red: 0.29, green: 0.51, blue: 0.96)
-                    )
+                    GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
                 }
                 // Compact bar takes every sound event (no sessionId
                 // filter) since whichever session fires we want the
