@@ -206,6 +206,21 @@ Do NOT test: UI views, AppleScript jump, window layer.
     So the flag does not necessarily produce the "boots, tests, exits, leaves a dead socket"
     shape in item 1 — check `ps -o command` before assuming the resident instance is a
     normal launch.
+24. **A subagent given an open-ended search burns its context instead of finishing**
+    (measured 2026-10-23, and the same shape on 2026-10-23 WorkBuddy research). Five probe
+    subagents were asked to "find any field that means waiting" across DuMate's artifacts.
+    Each began at ~28k input tokens and reached 131k–182k within 12 minutes over 95–160 tool
+    calls; 156 of 160 commands were distinct, so it was keyword-by-keyword `strings | rg`
+    against a 100+ MB Mach-O, not a loop. Median tool latency was 0.1 s — the wall clock went
+    into re-reading the swollen context, not into bash. One earlier agent did 224 calls over
+    158 minutes and peaked at 329k tokens; the WorkBuddy-era probes ran 4.8–21 min at 68–161
+    calls each. None of them returned a usable summary before being stopped.
+    *Rule*: (a) drain the big artifact to text once (`strings bin > /tmp/x.txt`) and grep the
+    text, never re-`strings` a binary per keyword; (b) put a hard budget in the prompt ("at
+    most 20 tool calls, then report what you have") — none is applied by default; (c) keep
+    open-ended search in the main session and delegate only work with a stop condition;
+    (d) a subagent inherits none of the main session's context, so every directory it must
+    rediscover is paid for once per agent. Analysis: `docs/subagent-runaway-analysis.md`.
 
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
