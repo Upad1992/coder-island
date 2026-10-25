@@ -72,6 +72,10 @@ codebuddy `#1AB8A6`。颜色只在 `AgentGlyph.idleColor` 一处定义。
 ardot 侧的当前稿在「最近连接的那个文件」的 `Page 1`，frame `Agent Icons · 7×7`。
 文件名不稳定，重开会话后先 `fetch_editor_state` 确认连的是哪个文件。
 
+2026-10-25：dumate 列已按「D」重建，三个尺寸（137 / 27.4 / 13.7）逐个走 `D` 旧 vector + `I` 新 svg frame。
+「D 旧 + I 新」这条路实测可行：`I` 时在节点数据里显式给 `x/y/width/height`，三个尺寸都落在原位
+（截图 `2:5` 核对过，未试过省略这几个属性的情形）。
+
 ## 6. 落点（2026-10-23 已完成）
 
 - 五个精灵集中在 `CoderIsland/Views/AgentRowView.swift` 的 `AgentGlyph`（一个 case 一个角色），

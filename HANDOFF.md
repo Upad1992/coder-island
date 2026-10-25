@@ -10,7 +10,7 @@
 - 分支 `feat/multi-agent-notch`；`stable` 已包含本轮全部文档提交（合并提交，**未打新 tag**，最近一个仍是 `v0.9-icons`）。未 push
 - `SRS.md §13` 阶段 0–9 全部 ✅，剩下的活不在那张表里，看本文件 §3
 - **本轮（2026-10-25 夜）**：文档部分 = Warp / Ghostty 跳回关闭；代码部分 = DuMate 精灵由「H」改「D」
-  （`BUILD SUCCEEDED`，**尚未装进 `/Applications`，也未肉眼验收**）
+  （`BUILD SUCCEEDED`，已 `ditto` 装进 `/Applications` 并重启；ardot 稿也已同步；**仍待肉眼验收**）
 - 安装/测试顺序（真要重装时）：`ditto` 装 → 退 app → 跑 `--run-parser-tests` → 核对归属后停测试实例
   → 删 socket → `open -a`（§7.1 第 1、23 条）
 
