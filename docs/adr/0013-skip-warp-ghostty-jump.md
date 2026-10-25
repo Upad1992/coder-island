@@ -1,10 +1,10 @@
 # Warp / Ghostty 的跳回不投入，代码原样保留
 
-2026-10-23。iTerm2 是唯一在用的终端，Warp / Ghostty 在本机根本没装，Terminal.app 上不跑 agent。
+2026-10-25。iTerm2 是唯一在用的终端，Warp / Ghostty 在本机根本没装，Terminal.app 上不跑 agent。
 这三家共用的「写 OSC 改标题 → 辅助功能按标题点 tab」手法在全屏 TUI 下必败。因此决定：不为它们投入任何实现，
 `AgentStatus.swift` 里的两段分支原样保留、不删，并把「将来要启用必须先拆掉什么」写在这里。
 
-## 现状（2026-10-23，measured）
+## 现状（2026-10-25，measured）
 
 1. **不存在的目标。** `/Applications` 下只有 `iTerm.app`；`mdfind` 搜 `warp|ghostty` 应用返回空；
    Homebrew Caskroom 无这两个 cask；运行中的终端进程只有 `iTerm2`。
