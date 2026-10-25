@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-10-23 夜；Warp / Ghostty 跳回已明确关闭，下一步待用户指定）
+# 交接说明（截至 2026-10-25 夜；Warp / Ghostty 跳回已关闭，DuMate 图标改「D」已验收）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
 不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 24 条」）。需求见 `SRS.md`，
@@ -9,7 +9,8 @@
 
 - 分支 `feat/multi-agent-notch`；`stable` 已包含本轮全部文档提交（合并提交，**未打新 tag**，最近一个仍是 `v0.9-icons`）。未 push
 - `SRS.md §13` 阶段 0–9 全部 ✅，剩下的活不在那张表里，看本文件 §3
-- **本轮（2026-10-23 夜）零代码变更**，只改文档；已安装的 app 仍是 `bd3181d` 的 Debug 构建，不必重装重测
+- **本轮（2026-10-25 夜）**：文档部分 = Warp / Ghostty 跳回关闭；代码部分 = DuMate 精灵由「H」改「D」
+  （`BUILD SUCCEEDED`，已 `ditto` 装进 `/Applications` 并重启；ardot 稿已同步；**用户已肉眼验收通过**）
 - 安装/测试顺序（真要重装时）：`ditto` 装 → 退 app → 跑 `--run-parser-tests` → 核对归属后停测试实例
   → 删 socket → `open -a`（§7.1 第 1、23 条）
 
@@ -18,7 +19,7 @@
 | 事实 | 证据（measured） |
 |---|---|
 | 这台机器上没有 Warp / Ghostty | `/Applications` 只有 `iTerm.app`；`mdfind` 空；Caskroom 空；在跑的只有 `iTerm2` |
-| 用户只用 iTerm2，Terminal.app 上不跑 agent | 用户 2026-10-23 明确 |
+| 用户只用 iTerm2，Terminal.app 上不跑 agent | 用户 2026-10-25 明确 |
 | 那两段代码是上游继承的 | `75d6d5a`（2026-04-03，作者 `luo`），本机不可达 |
 | iTerm2 走 AppleScript 读 `tty`，精确 | `AgentStatus.swift:1175-1204`，2026-10-22 实测可用 |
 
