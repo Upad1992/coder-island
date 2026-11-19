@@ -1945,7 +1945,7 @@ class AgentManager: ObservableObject {
         return sessions
     }
 
-    /// Why a row just disappeared, using the vocabulary in `CONTEXT.md`.
+    /// Why a row just disappeared, using the vocabulary in `GLOSSARY.md`.
     /// Only CodeArts can be attributed precisely: its rows come from an
     /// in-memory registry, so "entry gone" means TTL fired and "still
     /// registered but the pid is dead" means the session ended. For every

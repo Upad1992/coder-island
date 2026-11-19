@@ -252,7 +252,7 @@ look for instead of guessing — and check the ingress log before concluding "it
 |------|---------|
 | `SRS.md` | Full requirements + execution plan (§13 = task list). **Read this first.** |
 | `HANDOFF.md` | Current position + next step only. Rewritten from scratch every session. |
-| `CONTEXT.md` | Domain glossary — the canonical name for each concept (TTL vs hook timeout, jump back vs degrade). |
+| `GLOSSARY.md` | Domain glossary — the canonical name for each concept (TTL vs hook timeout, jump back vs degrade). |
 | `docs/adr/` | Decisions that deviate from the obvious path, with reasons. |
 | `docs/known-gaps.md` | Current product gaps — why each is intentionally unfixed. Not a trap list, not a decision log. |
 | `CoderIsland/` | App source code (`Agents/`, `HookServer/`, `Views/`, `Window/`, `Usage/`, `Audio/`) |
@@ -265,7 +265,7 @@ look for instead of guessing — and check the ingress log before concluding "it
 |---|---|---|
 | Traps, environment facts, red lines | `AGENTS.md §7.1` | Durable, auto-injected, never rewritten |
 | Decisions and rejected alternatives | `docs/adr/` | Citable by number, readable by any agent |
-| Terms | `CONTEXT.md` | One name per concept |
+| Terms | `GLOSSARY.md` | One name per concept |
 | Current position, next step | `HANDOFF.md` | Volatile by design — anything durable written here is lost at the next rewrite |
 
 The repository is the only shared memory: **other agents cannot read the assistant's private
