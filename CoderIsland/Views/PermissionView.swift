@@ -84,6 +84,12 @@ struct PermissionBannerView: View {
             return "Close this card — CodeArts asks again once the wait ends"
         case .claude:
             return "Hide this card — the same prompt is still open in the terminal"
+        case .qoder:
+            // Qoder's PermissionRequest hook blocks until something answers it;
+            // dropping our card just moves the question back into the GUI's own
+            // chat, same shape as CodeBuddy (its dialog appears only after we
+            // decline to decide).
+            return "Close this card — Qoder then shows its own prompt in the chat"
         }
     }
 

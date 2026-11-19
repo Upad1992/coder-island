@@ -10,6 +10,7 @@ enum AgentType: String, CaseIterable, Identifiable {
     case codeArts = "codearts"
     case workBuddy = "workbuddy"
     case duMate = "dumate"
+    case qoder = "qoder"
 
     var id: String { rawValue }
 
@@ -22,6 +23,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         case .codeArts: return "CodeArts"
         case .workBuddy: return "WorkBuddy"
         case .duMate: return "DuMate"
+        case .qoder: return "Qoder"
         }
     }
 }
@@ -59,6 +61,11 @@ extension AgentType {
     /// polled and it can only notify and jump (ADR 0011).
     /// DuMate embeds a forked opencode whose question tool keeps its pending
     /// state in SQLite; the answer never leaves the GUI, so notify + jump only.
+    /// Qoder CN is a GUI over the same SDK runtime as its CLI, whose hook
+    /// protocol is Claude-compatible (ADR 0014). Notify + jump is the asked-for
+    /// ceiling: the PermissionRequest hook can in principle carry a decision,
+    /// but that path is unverified against the GUI, so approve stays off until
+    /// it is measured.
     var capabilities: Set<AgentCapability> {
         switch self {
         case .claudeCode: return [.notify, .approve, .jump]
@@ -68,6 +75,7 @@ extension AgentType {
         case .codeArts: return [.notify, .approve, .jump]
         case .workBuddy: return [.notify, .jump]
         case .duMate: return [.notify, .jump]
+        case .qoder: return [.notify, .jump]
         }
     }
 }

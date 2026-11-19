@@ -241,6 +241,8 @@ struct SettingsView: View {
             capabilityRow(for: .trae)
             rowDivider
             capabilityRow(for: .codeArts)
+            rowDivider
+            capabilityRow(for: .qoder)
         }
 
         sectionTitle("Interaction")
@@ -1119,6 +1121,8 @@ struct SettingsView: View {
                     GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
                     GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                case .qoder:
+                    GlyphPixelChar(glyph: .qoder, isAnimating: isActive, colorOverride: waitingColor)
                 }
             }
             .scaleEffect(1.2)
@@ -1180,6 +1184,8 @@ struct SettingsView: View {
                             GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                         case .duMate:
                             GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                        case .qoder:
+                            GlyphPixelChar(glyph: .qoder, isAnimating: isActive, colorOverride: waitingColor)
                         }
                     }
                     .pulsingOpacity(enabled: spritePulse)

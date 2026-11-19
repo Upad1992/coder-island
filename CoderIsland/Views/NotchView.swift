@@ -618,6 +618,8 @@ struct IslandView: View {
                     GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
                 case .duMate:
                     GlyphPixelChar(glyph: .duMate, isAnimating: false)
+                case .qoder:
+                    GlyphPixelChar(glyph: .qoder, isAnimating: false)
                 }
             }
             .scaleEffect(0.9)
@@ -826,6 +828,7 @@ struct IslandView: View {
         case .codeArts:   return nil   // no usage source for CodeArts
         case .workBuddy:  return nil   // no usage source for WorkBuddy
         case .duMate:     return nil   // no usage source for DuMate
+        case .qoder:      return nil   // no usage source for Qoder
         }
     }
 
@@ -849,6 +852,9 @@ struct IslandView: View {
             return 0
         case .duMate:
             // Same: DuMate exposes no usage data.
+            return 0
+        case .qoder:
+            // Same: Qoder exposes no usage data.
             return 0
         }
     }
@@ -1371,6 +1377,8 @@ struct PendingTabStrip: View {
                 GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
             case .duMate:
                 GlyphPixelChar(glyph: .duMate, isAnimating: false)
+            case .qoder:
+                GlyphPixelChar(glyph: .qoder, isAnimating: false)
             }
         }
         .scaleEffect(0.8)
@@ -1500,6 +1508,8 @@ struct CompactSpriteAndIndicator: View {
                     GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
                     GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                case .qoder:
+                    GlyphPixelChar(glyph: .qoder, isAnimating: isActive, colorOverride: waitingColor)
                 }
                 // Compact bar takes every sound event (no sessionId
                 // filter) since whichever session fires we want the

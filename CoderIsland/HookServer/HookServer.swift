@@ -46,6 +46,19 @@ class HookServer {
                             _ toolInput: [String: Any]?,
                             _ errorMessage: String?) -> Void)?
 
+    /// Qoder's lifecycle relay (ADR 0014). The GUI writes no transcript a
+    /// scanner could poll and has no per-session process, so these events are
+    /// the only proof a Qoder session exists — AgentManager records them into
+    /// its own registry rather than the generic applyHookEvent path, which
+    /// requires a row the scan has already discovered. Wired to
+    /// `AgentManager.applyQoderHookEvent` by AppDelegate.
+    var onQoderLifecycleEvent: ((_ eventName: String,
+                                 _ sessionId: String,
+                                 _ cwd: String?,
+                                 _ toolName: String?,
+                                 _ toolInput: [String: Any]?,
+                                 _ errorMessage: String?) -> Void)?
+
     /// Invoked by the CodeArts plugin to make its session visible. CodeArts
     /// keeps sessions in a SQLite database rather than a per-session file, so
     /// there is nothing for the scanners to poll; the plugin is the only
@@ -111,8 +124,12 @@ class HookServer {
         // per platform (its `message` replaces the whole denial reason, while
         // Claude appends to a standard one). Everything else about the request
         // is byte-identical, so both actions share this branch.
+        // Qoder's hook protocol is Claude-shaped end to end (ADR 0014), so its
+        // permission action reuses the Claude denial wording; only the origin
+        // needs to be distinct so cards and capability switches know the agent.
         let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy
-            : (action == "permission-ca" ? .codeArts : .claude)
+            : (action == "permission-ca" ? .codeArts
+            : (action == "permission-qoder" ? .qoder : .claude))
 
         // The id of the tool call this request is about — the only key that
         // lets a later lifecycle event name *this* card instead of guessing
@@ -127,7 +144,7 @@ class HookServer {
         // than by uninstalling hooks — toggling stays instant and touches no
         // platform config file.
         let carriesDecision = action == "permission" || action == "permission-cb"
-            || action == "permission-ca" || action == "ask"
+            || action == "permission-ca" || action == "permission-qoder" || action == "ask"
         if carriesDecision,
            !AgentCapabilitySettings.isEnabled(.notify, for: origin.agentType) {
             debugLog("[HookServer] notify disabled for \(origin.agentType.rawValue), replying no decision")
@@ -153,7 +170,7 @@ class HookServer {
             }
             reply(Data("{}".utf8))
 
-        case "permission", "permission-cb":
+        case "permission", "permission-cb", "permission-qoder":
             // Dump full payload once so we can see what fields Claude Code actually sends.
             HookServer.dumpPayload(path: "/permission", body: body)
 
@@ -293,7 +310,7 @@ class HookServer {
                 self.onAskQuestion?(request)
             }
 
-        case "event", "event-cb", "event-ca":
+        case "event", "event-cb", "event-ca", "event-qoder":
             // Generic lifecycle event relay for PreToolUse / PostToolUse /
             // PostToolUseFailure / Stop / StopFailure / UserPromptSubmit.
             // These don't need to wait for a UI decision — respond with an
@@ -303,12 +320,17 @@ class HookServer {
             // `event-ca` is delivered by the CodeArts plugin, which runs inside
             // the agent process — its `hook_event_name` values are CodeArts'
             // own bus events (currently only `session.idle`).
+            // `event-qoder` is delivered by Qoder's launcher (ADR 0014): the
+            // GUI writes no transcript a scanner could poll, so its events go
+            // to a dedicated callback that creates and updates the session's
+            // registry entry instead of the generic applyHookEvent path.
             // The action is the only part of the wire that states which CLI
             // sent the payload, and it is what lets `PreToolUse` mean
             // "a question is on screen" on one platform without meaning that
             // on the other: Claude's AskUserQuestion reaches us as a real
             // `ask` request and must not also become a notice card.
             let isCodeBuddyEvent = action == "event-cb"
+            let isQoderEvent = action == "event-qoder"
             let eventName = json["hook_event_name"] as? String ?? ""
             let agentId = json["agent_id"] as? String
             let toolName = json["tool_name"] as? String
@@ -391,9 +413,16 @@ class HookServer {
 
             let sid = sessionId  // captured
             DispatchQueue.main.async {
-                self.onLifecycleEvent?(
-                    eventName, sid, agentId, toolName, toolInput, errorMessage
-                )
+                if isQoderEvent {
+                    self.onQoderLifecycleEvent?(
+                        eventName, sid, json["cwd"] as? String,
+                        toolName, toolInput, errorMessage
+                    )
+                } else {
+                    self.onLifecycleEvent?(
+                        eventName, sid, agentId, toolName, toolInput, errorMessage
+                    )
+                }
             }
 
         default:
@@ -1149,6 +1178,7 @@ struct PermissionRequest: Identifiable {
         case .claude: return "Claude"
         case .codebuddy: return "CodeBuddy"
         case .codeArts: return "CodeArts"
+        case .qoder: return "Qoder"
         }
     }
 
@@ -1185,6 +1215,7 @@ enum PermissionOrigin {
     case claude
     case codebuddy
     case codeArts
+    case qoder
 
     /// The platform a request came from, so capability switches can be read
     /// without every call site inventing its own mapping.
@@ -1193,6 +1224,7 @@ enum PermissionOrigin {
         case .claude: return .claudeCode
         case .codebuddy: return .codebuddy
         case .codeArts: return .codeArts
+        case .qoder: return .qoder
         }
     }
 }
