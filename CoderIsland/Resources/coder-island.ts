@@ -357,10 +357,20 @@ export default {
           }
 
           if (type === "session.idle" && sessionId) {
-            await send("event-ca", {
-              session_id: sessionId,
-              hook_event_name: "session.idle",
-            })
+            // The kernel spawns child sessions on the same bus — measured
+            // 2026-11-20: an "Auto-Memory Extraction" child (parentID=ses_silent)
+            // publishes its own session.idle mid-task, and relaying that as the
+            // main session's turn end flipped the row to "Just finished" while
+            // the task was still running (ses_e09c: child idle 07:49:39, main
+            // session kept working until its own idle at 07:51:55). Only the
+            // tracked session's idle may end a turn.
+            const eventSessionId = extractSessionId(envelope?.properties)
+            if (eventSessionId === sessionId) {
+              await send("event-ca", {
+                session_id: sessionId,
+                hook_event_name: "session.idle",
+              })
+            }
           }
         } catch (e: any) {
           diag(`event threw ${e?.message ?? ""}`)
