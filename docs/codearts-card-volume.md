@@ -1,7 +1,9 @@
 # CodeArts 卡量过大：根因与修复（2026-11-20）
 
-> 状态：**已修复，等一次真实交互会话确认**。本文是这轮探查的完整思路记录；CodeArts 的
-> 插件契约与接入史仍在 `docs/codearts-investigation.md`（那份不重复，只在 §12 记指针）。
+> 状态：**白发卡已修复并经真实交互会话确认（2026-11-20，见 §3）；edit / external_directory_write 的
+> 卡路径部分确认——edit 实测弹出并被点击，ed_write 因 socket 死线未送达、TUI 兜底正确，待补测一次**。
+> 本文是这轮探查的完整思路记录；CodeArts 的插件契约与接入史仍在 `docs/codearts-investigation.md`
+> （那份不重复，只在 §12 记指针）。
 >
 > 证据标注沿用仓库惯例：**【实测】** = 本机产物 / 日志 / 二进制实际读到；**【推断】** = 由实测推出、尚未跑通。
 
@@ -99,14 +101,14 @@ matched-rule 形状）。其中专门有一条锁死「edit 不在白名单」�
 | verdict 逻辑 | ✅ | `bun scripts/codearts-filter.test.ts` 全过（2026-11-20） |
 | 真实 handler skip 路径 | ✅ | 通过钩子句柄直接调用，output 保持 `{status:"ask"}`，且在 socket 之前返回 |
 | `BUILD SUCCEEDED` | ✅ | xcodebuild Debug，产物已 `ditto` 进 `/Applications`，bundle 资源哈希 `75c29853…` 与已安装插件、仓库源码三方一致 |
-| 插件在内核里被加载并打出 skip 行 | ⏳ **待真会话** | headless 探针被 CodeArts 目录信任门挡住（【实测】：`run` 在未信任目录直接报「文件夹未被信任」，仓库目录也被拒，信任判定发生在插件加载之前）；`input.ruleset` 字段是否存在也只在二进制里读到、还没在真实 dump 里见过（旧 dump 截断 400 字符看不到它） |
-| 卡量下降 | ⏳ | 同上，等下一次真实交互会话 |
+| 插件加载 + skip 行（**真会话**） | ✅ | 会话 `ses_e09d826d…`（2026-11-20）：`glob` / `read`(README.md、.gitignore) / `external_directory`(记忆目录、/tmp) 全部 `skip verdict=allow in 0–1ms`，整轮没有一张白发卡，终端也无弹窗 |
+| `input.ruleset` 字段真实存在 | ✅ | 同会话 input dump 截断前可见 `"ruleset":[{"permission":"bash"…`；二进制里包装器组装 `B={…,ruleset:k}` 的读法被实测印证 |
+| edit 卡路径 | ✅ | 同轮 3 张 `PermissionRequest tool=edit` 正常弹出（ingress 日志），`Answer decision=allow age=10–13s` 为用户点击——就地审批不受影响 |
+| ed_write 卡路径 | ⚠️ 未送达 | 该次请求 **socket 死线**（`ECONNRESET → 重试 → EPIPE`，diag 23:33:29），从未到达 app；插件按设计退回 `ask` → 内核 TUI 弹窗兜底（行为正确）。卡路径本身待补测；死线属 §9.2 已知怪癖，当日发生率偏高，另案观察 |
+| dotfile 触发形态 | ✅ 修正 | 点**文件**（`.gitignore`）走普通 `read`（被本修复跳过）；历史数据里 dotfile 全部由点**目录**触发（`isPathDotDirectory`，如 `.codeartsdoer/`）。要触发它需要读点目录下的文件 |
 
-**下次会话怎么确认**：跑任意一轮任务，然后看两个信号——
-- `/tmp/coder-island-codearts.log` 出现 `permission.ask skip verdict=allow permission=read …`（过滤器生效）；
-- 同轮 `PermissionRequest`（hook-ingress 日志）只剩 edit / external_directory_write / dotfile；
-- 若出现 `permission.ask no-skip … ruleset=missing`，说明该内核版本的钩子 input 不带 ruleset——
-  过滤器自动退回现状（照旧出卡），不会更糟，届时需要换别的信号源再做。
+**结论**：设计目标内的一切都已实测——白发卡（≈87% 卡量）消失，edit 就地审批保留，
+兜底链路（socket 死 → TUI 弹窗）正确。唯一没验证到的是 ed_write 的**卡**形态（那次请求死在了线上）。
 
 ## 4. 残留与已知边界
 
@@ -114,13 +116,15 @@ matched-rule 形状）。其中专门有一条锁死「edit 不在白名单」�
   钩子 input 的 ruleset 里），所以 ed_write / dotfile 在同一会话里点了「始终允许」之后，后续同类
   卡仍是白发卡。量小（ed_write 73 + dotfile 28，且只在会话内），先不修。
 - **edit 卡保留**：那是真问询（独立 apply-patch 闸门），是 ADR 0008 就地审批的存在意义。
+  回合结束的记忆写入现在只剩 edit 卡（`external_directory` 部分已被跳过）；一轮写几个记忆文件
+  就有几张（实测一轮 3 张：两个经验文件 + MEMORY.md），量由 CodeArts 自己的记忆行为决定。
 - **配置一个字都没改**：本轮用户曾同意的两条变更（`agent.build.permission` 放行读操作、记忆目录
   `external_directory_write` 放行）实测都不需要——读操作规则集里本来就放行；记忆写入的卡是
-  `external_directory`（白发，已过滤）+ `edit`（真问询，本该出卡）两种形态，且 global.json 的
+  `external_directory`（白发，已过滤）+ `edit`（真问询）两种形态，且 global.json 的
   归一化会把路径级 `external_directory_write` 规则改写成 `*`（等于全线放行项目外写入），不可写。
 - **运行中的旧插件**：插件在内核启动时加载，已开着的 CodeArts 会话仍是旧行为；新会话生效。
-- `/Applications` 里的 app 已被本轮构建覆盖（ditto 原地安装，签名身份不变），但**正在运行的实例
-  还是旧二进制**，下次重启自然换新——只影响设置页显示，不影响本修复（插件逻辑跑在 CodeArts 里）。
+- `/Applications` 里的 app 已被本轮构建覆盖（ditto 原地安装，签名身份不变），运行实例也已在
+  修复构建上重启（2026-11-20 00:44）；插件逻辑跑在 CodeArts 内核里，app 版本与本修复无关。
 
 ## 5. 回滚
 

@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-11-20 凌晨；CodeArts 白发卡已修，等真会话验收）
+# 交接说明（截至 2026-11-20 早上；CodeArts 白发卡已修复并经真会话确认）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
 不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 25 条」）。需求见 `SRS.md`，
@@ -21,32 +21,33 @@
   CodeArts 内核里）；已开着的 CodeArts 会话也是旧插件，**新会话才生效**。
 - `--run-parser-tests` 未跑过本轮（改的是 TS 插件资源，不碰 Swift 代码路径）。
 
-## 2. 下一步（验收动作，只有用户能做）
+## 2. 真会话验收结果（2026-11-20，ses_e09d826d…）
 
-1. **开一个新的 CodeArts CLI 会话**，随便跑一轮会读文件的任务。
-2. 核对 `docs/codearts-card-volume.md` §3 的三个信号：
-   - `/tmp/coder-island-codearts.log` 出现 `permission.ask skip verdict=allow permission=read …`；
-   - hook-ingress 里同轮 `PermissionRequest` 只剩 edit / external_directory_write / dotfile；
-   - 若出现 `no-skip … ruleset=missing`：该内核版本钩子不带 ruleset，过滤器自动退回现状，
-     需要另想信号源（不会更糟）。
-3. 验收通过 → 合并 `stable` + 打 tag（用户操作，agent 不 push 不 merge）。
+- **白发卡消灭实测确认**：glob / read(含 .gitignore) / external_directory(记忆目录、/tmp) 全部
+  `skip verdict=allow in 0–1ms`，整轮零白发卡、零 TUI 弹窗。`input.ruleset` 字段在真实 dump 里可见。
+- **edit 卡路径正常**：3 张 edit 卡弹出并被用户点击允许（ingress `Answer allow age=10–13s`）。
+- **ed_write 卡未送达**：那次请求 socket 死线（ECONNRESET→EPIPE，§9.2 旧怪癖），TUI 弹窗兜底正确；
+  卡形态待补测（可选，再跑一次写 /tmp 的步骤即可）。
+- dotfile 触发形态修正：点**文件**走普通 read，点**目录**才触发 dotfile。
+- 测试产物已清理（ci-perm-test.md、/tmp 测试目录、仓库根 .codeartsdoer/）。
 
 ## 3. 待办
 
 | 序 | 任务 | 位置 | 状态 |
 |---|---|---|---|
-| 1 | CodeArts 白发卡真会话验收（见 §2） | `docs/codearts-card-volume.md` | **等用户** |
-| 2 | push、打新 tag | —— | **只有用户能做** |
-| 3 | 会话内「始终允许」后的 ed_write/dotfile 白发卡 | `docs/codearts-card-volume.md` §4 | 有意不修（approved 集合不随钩子下发，量小） |
-| 4 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
-| 5 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；不要重开 |
-| 6 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
+| 1 | ed_write 卡形态补测（可选，一次写 /tmp 步骤即可） | `docs/codearts-card-volume.md` §3 | 有空再测 |
+| 2 | hook socket 死线率当日偏高（ECONNRESET/EPIPE） | `docs/codearts-investigation.md §9.2` | 另案观察，未排期 |
+| 3 | push、打新 tag、合并 stable | —— | **只有用户能做** |
+| 4 | 会话内「始终允许」后的 ed_write/dotfile 白发卡 | `docs/codearts-card-volume.md` §4 | 有意不修（approved 集合不随钩子下发，量小） |
+| 5 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
+| 6 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；不要重开 |
+| 7 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
 
 ## 4. 新会话提示词（可直接粘贴）
 
 ```
-上一轮修了 CodeArts 白发卡（分支 fix/codearts-card-volume），先问验收结果：
-跑一轮 CodeArts 会话后核对 docs/codearts-card-volume.md §3 的信号。
+上一轮修了 CodeArts 白发卡（分支 fix/codearts-card-volume），真会话已确认生效
+（docs/codearts-card-volume.md §3 有验收记录）；先问我要做什么。
 如果话题涉及 CodeArts 卡量：先读 docs/codearts-card-volume.md 与 docs/adr/0014，
 不要按 docs/codearts-investigation.md §11 的旧配置路线动手（已被 §12 推翻）。
 跳回话题先读 docs/adr/0013；Warp / Ghostty 那条已关闭，不要重开。
