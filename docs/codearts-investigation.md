@@ -375,7 +375,12 @@ dump 到的真实 payload（`edit` 一次，截断）：
 
 ---
 
-## 11. 降低卡量的配置建议（未应用）
+## 11. 降低卡量的配置建议（未应用；**已被 §12 推翻**，别按这节动手）
+
+> **2026-11-20 更新**：本节的假设（读操作出卡 = 配置缺 permission 规则）已被实测推翻——内核规则集
+> 里本来就有 `read:allow`，卡是插件在内核求值**之前**白发出来的，配置写了也没通路。见 §12 与
+> `docs/codearts-card-volume.md`。本节保留是因为「顶层写法实测无效」与 global.json 归一化陷阱
+> 两条实测边界仍然成立、以后还会用得上。
 
 `codearts_cli.json` 是用户自己的环境，**本项目不改它**（AGENTS §9）。这里只留做法与实测边界，
 省得下一个人重试。
@@ -406,6 +411,24 @@ Schema 从 `~/.codeartsdoer/installers/bin/codearts` 读出（不是按文档猜
 
 取舍：`external_directory_read` 放行等于允许读项目外任意路径，风险高于读项目内文件；
 `edit` / `bash` 建议保持 `ask`——它们正是需要人看一眼的两类。
+
+---
+
+## 12. 卡量根因修正与插件侧过滤（2026-11-20）
+
+§11 的配置路线被本轮实测推翻，完整取证链、修复设计与验证状态见 **`docs/codearts-card-volume.md`**，
+决策记录见 **`docs/adr/0014-codearts-ruleset-card-filter.md`**。要点：
+
+- 内核在评估自身 ruleset **之前**触发 `permission.ask` 插件钩子【实测，日志 1ms 配对】，
+  而 ruleset 里厂商模板早已放行 read/glob/grep/webfetch/external_directory(+_read)——
+  这些卡（≈87%）是白发卡，答不答都不改变结果。
+- run mode（manual/auto/full-access）只是 bash_mode 开关，只注入 `bash:*` 规则，管不到文件权限。
+- 修复在插件 `coder-island.ts`：钩子 input 自带 ruleset，白名单 ∩ 无歧义放行 → 跳过发卡，
+  `output.status` 保持 `ask` 交给内核（结构上不可能静默放行，红线 §6.4 安全）。
+- 本轮**没有改任何用户配置**；曾获同意的两条配置变更经实测确认不需要。
+- `agent.build.permission` 对当前 CLI 内核无通路进 ask 规则集（推翻 §11 的推断）；global.json 的
+  归一化陷阱（4 个 permission 的 pattern 被强制改 `*`）维持原文警示。
+
 
 
 

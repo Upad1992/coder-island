@@ -222,6 +222,14 @@ Do NOT test: UI views, AppleScript jump, window layer.
     (d) a subagent inherits none of the main session's context, so every directory it must
     rediscover is paid for once per agent. Analysis: `docs/subagent-runaway-analysis.md`.
 
+25. **CodeArts 的 `permission.ask` 钩子在内核求值之前触发**（实测 2026-11-20，diag 卡片时间与内核
+    `evaluated → action=allow` 同毫秒配对）。内核 ruleset 里厂商模板早就放行
+    read/glob/grep/webfetch/external_directory(+_read)，所以这些卡是白发卡：答不答都不改变结果，
+    TUI 连弹窗都没有。两个连带事实：run mode（manual/auto/full-access）只是 bash_mode 开关，只注入
+    `bash:*` 规则，管不到文件权限；`edit` 的 ruleset 判定也是 allow，但真闸门是独立的 apply-patch
+    对话框——按 ruleset 过滤必须配 permission 白名单，否则误杀就地审批。
+    修复与验证见 `docs/codearts-card-volume.md`、`docs/adr/0014`。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
