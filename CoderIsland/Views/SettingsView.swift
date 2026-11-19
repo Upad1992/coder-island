@@ -241,13 +241,15 @@ struct SettingsView: View {
             capabilityRow(for: .trae)
             rowDivider
             capabilityRow(for: .codeArts)
+            rowDivider
+            capabilityRow(for: .zcode)
         }
 
         sectionTitle("Interaction")
         settingsCard {
             settingsRow(
                 title: "Answer questions & permissions in Coder Island",
-                subtitle: "Install AskUserQuestion + permission hooks. Requires restarting Claude Code sessions."
+                subtitle: "Install AskUserQuestion + permission hooks, and relay ZCode's permission requests and lifecycle events. Requires restarting Claude Code sessions."
             ) {
                 rightSwitch($askHooksEnabled)
                     .onChange(of: askHooksEnabled) { _, enabled in
@@ -1119,6 +1121,8 @@ struct SettingsView: View {
                     GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
                     GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                case .zcode:
+                    GlyphPixelChar(glyph: .zcode, isAnimating: isActive, colorOverride: waitingColor)
                 }
             }
             .scaleEffect(1.2)
@@ -1180,6 +1184,8 @@ struct SettingsView: View {
                             GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                         case .duMate:
                             GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                        case .zcode:
+                            GlyphPixelChar(glyph: .zcode, isAnimating: isActive, colorOverride: waitingColor)
                         }
                     }
                     .pulsingOpacity(enabled: spritePulse)

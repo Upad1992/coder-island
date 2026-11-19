@@ -10,6 +10,7 @@ enum AgentType: String, CaseIterable, Identifiable {
     case codeArts = "codearts"
     case workBuddy = "workbuddy"
     case duMate = "dumate"
+    case zcode = "zcode"
 
     var id: String { rawValue }
 
@@ -22,6 +23,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         case .codeArts: return "CodeArts"
         case .workBuddy: return "WorkBuddy"
         case .duMate: return "DuMate"
+        case .zcode: return "ZCode"
         }
     }
 }
@@ -59,6 +61,9 @@ extension AgentType {
     /// polled and it can only notify and jump (ADR 0011).
     /// DuMate embeds a forked opencode whose question tool keeps its pending
     /// state in SQLite; the answer never leaves the GUI, so notify + jump only.
+    /// ZCode is a GUI whose hooks fire but are answered in its own dialog: we
+    /// relay the PermissionRequest as a read-only card and reply "no decision"
+    /// immediately, so approve is not offered (ADR 0014).
     var capabilities: Set<AgentCapability> {
         switch self {
         case .claudeCode: return [.notify, .approve, .jump]
@@ -68,6 +73,7 @@ extension AgentType {
         case .codeArts: return [.notify, .approve, .jump]
         case .workBuddy: return [.notify, .jump]
         case .duMate: return [.notify, .jump]
+        case .zcode: return [.notify, .jump]
         }
     }
 }

@@ -618,6 +618,8 @@ struct IslandView: View {
                     GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
                 case .duMate:
                     GlyphPixelChar(glyph: .duMate, isAnimating: false)
+                case .zcode:
+                    GlyphPixelChar(glyph: .zcode, isAnimating: false)
                 }
             }
             .scaleEffect(0.9)
@@ -826,6 +828,7 @@ struct IslandView: View {
         case .codeArts:   return nil   // no usage source for CodeArts
         case .workBuddy:  return nil   // no usage source for WorkBuddy
         case .duMate:     return nil   // no usage source for DuMate
+        case .zcode:      return nil   // no usage source for ZCode
         }
     }
 
@@ -849,6 +852,9 @@ struct IslandView: View {
             return 0
         case .duMate:
             // Same: DuMate exposes no usage data.
+            return 0
+        case .zcode:
+            // Same: ZCode exposes no usage data.
             return 0
         }
     }
@@ -1061,7 +1067,10 @@ struct SessionCard: View {
                         options: hookAsk.options,
                         onSelect: { _ in },
                         showTerminalHint: true,
-                        terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
+                        // Name the platform, not "the terminal" — a GUI agent's
+                        // answer lives in its own app (same wording as the
+                        // polled branch below).
+                        terminalHint: "Answer in \(session.agentType.displayName) — this agent cannot take answers from Coder Island",
                         userMessage: session.lastUserMessage,
                         multiSelect: hookAsk.multiSelect,
                         onOpenTerminal: { session.jumpToTerminal() }
@@ -1251,12 +1260,18 @@ struct PendingTabCard: View {
                 )
             } else if let ask = viewModel.pendingAsks.first(where: { $0.id == tab.id }) {
                 if ask.readOnly {
+                    // Orphan cards have no row to name, so degrade to the
+                    // generic wording instead of guessing a platform.
+                    let agentName = sessions.first(where: { $0.id == ask.sessionId })?
+                        .agentType.displayName
                     AskCardSwiftUI(
                         question: ask.question,
                         options: ask.options,
                         onSelect: { _ in },
                         showTerminalHint: true,
-                        terminalHint: "Answer in the terminal — this agent cannot take answers from Coder Island",
+                        terminalHint: agentName.map {
+                            "Answer in \($0) — this agent cannot take answers from Coder Island"
+                        } ?? "Answer in the terminal — this agent cannot take answers from Coder Island",
                         multiSelect: ask.multiSelect,
                         onOpenTerminal: {
                             if interactive {
@@ -1371,6 +1386,8 @@ struct PendingTabStrip: View {
                 GlyphPixelChar(glyph: .workBuddy, isAnimating: false)
             case .duMate:
                 GlyphPixelChar(glyph: .duMate, isAnimating: false)
+            case .zcode:
+                GlyphPixelChar(glyph: .zcode, isAnimating: false)
             }
         }
         .scaleEffect(0.8)
@@ -1500,6 +1517,8 @@ struct CompactSpriteAndIndicator: View {
                     GlyphPixelChar(glyph: .workBuddy, isAnimating: isActive, colorOverride: waitingColor)
                 case .duMate:
                     GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
+                case .zcode:
+                    GlyphPixelChar(glyph: .zcode, isAnimating: isActive, colorOverride: waitingColor)
                 }
                 // Compact bar takes every sound event (no sessionId
                 // filter) since whichever session fires we want the

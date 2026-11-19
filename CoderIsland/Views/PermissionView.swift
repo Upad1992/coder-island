@@ -84,6 +84,11 @@ struct PermissionBannerView: View {
             return "Close this card — CodeArts asks again once the wait ends"
         case .claude:
             return "Hide this card — the same prompt is still open in the terminal"
+        case .zcode:
+            // ZCode cards are read-only notices: the prompt it is about is
+            // already open in the app, so removing the card changes nothing
+            // there. Answered requests retire on their own via PostToolUse.
+            return "Close this card — ZCode's own prompt stays open in the app"
         }
     }
 

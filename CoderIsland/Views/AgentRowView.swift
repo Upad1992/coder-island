@@ -100,6 +100,9 @@ struct AgentRowView: View {
                     case .duMate:
                         GlyphPixelChar(glyph: .duMate, isAnimating: isActive, colorOverride: waitingColor)
                             .opacity(isDimmed ? 0.5 : 1)
+                    case .zcode:
+                        GlyphPixelChar(glyph: .zcode, isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -299,6 +302,7 @@ struct SessionStatusIndicator: View {
         case .codeArts:   return AgentGlyph.codeArts.idleColor
         case .workBuddy:  return AgentGlyph.workBuddy.idleColor
         case .duMate:     return AgentGlyph.duMate.idleColor
+        case .zcode:      return AgentGlyph.zcode.idleColor
         }
     }
 
@@ -855,6 +859,7 @@ enum AgentGlyph: Equatable {
     case codeArts
     case workBuddy
     case duMate
+    case zcode
 
     /// Filled cells. Everything absent is transparent, which is how eyes and
     /// mouths read — PixelCharEngine paints one colour and nothing else.
@@ -921,6 +926,19 @@ enum AgentGlyph: Equatable {
                 (0,5),(1,5),(4,5),(5,5),
                 (0,6),(1,6),(2,6),(3,6),(4,6),
             ]
+        case .zcode:
+            // Capital Z: two full bars joined by a two-cell diagonal running
+            // from the top-right to the bottom-left. Same stroke-width rule
+            // as the D — one-cell strokes dissolve into the glow.
+            return [
+                (0,0),(1,0),(2,0),(3,0),(4,0),(5,0),(6,0),
+                (4,1),(5,1),
+                (3,2),(4,2),
+                (2,3),(3,3),
+                (1,4),(2,4),
+                (0,5),(1,5),
+                (0,6),(1,6),(2,6),(3,6),(4,6),(5,6),(6,6),
+            ]
         }
     }
 
@@ -930,7 +948,7 @@ enum AgentGlyph: Equatable {
         case .codeBuddy: return [(2,3),(4,3)]
         case .trae:      return [(2,2),(4,2),(2,3),(4,3)]
         case .workBuddy: return [(1,3),(2,3),(4,3),(5,3)]
-        case .codeArts, .duMate: return []
+        case .codeArts, .duMate, .zcode: return []
         }
     }
 
@@ -947,6 +965,7 @@ enum AgentGlyph: Equatable {
         case .codeArts:  return Color(red: 0.13, green: 0.55, blue: 0.86)
         case .workBuddy: return Color(red: 0.91, green: 0.58, blue: 0.29)
         case .duMate:    return Color(red: 0.88, green: 0.42, blue: 0.62)
+        case .zcode:     return Color(red: 0.95, green: 0.78, blue: 0.28)
         }
     }
 }

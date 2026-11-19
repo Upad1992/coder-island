@@ -75,6 +75,31 @@ class AgentManager: ObservableObject {
         let reportedAt: Date
     }
 
+    // MARK: - ZCode registry (GUI, hook-fed — ADR 0014)
+
+    /// ZCode sessions, like CodeArts', have no file or database this app can
+    /// poll — every hook payload is the only proof the session exists, so each
+    /// one doubles as a heartbeat. Keyed by session id.
+    private var zcodeSessions: [String: ZcodeSessionReport] = [:]
+    /// Guards `zcodeSessions`: written from the socket callback on the main
+    /// queue, read (and pruned) from the scan's background queue.
+    private let zcodeRegistryQueue = DispatchQueue(label: "com.coderisland.zcodeRegistry")
+    /// Generous because ZCode events are sparse by nature: a GUI session the
+    /// user is thinking over fires nothing for long stretches. The 30-minute
+    /// activity window mirrors Trae's (ADR 0004); a finished session drops
+    /// after ten minutes like every polled GUI platform.
+    private static let zcodeReportTTL: TimeInterval = 1800
+    private static let zcodeFinishedStaleAfter: TimeInterval = 600
+
+    private struct ZcodeSessionReport {
+        let pid: Int32
+        let cwd: String?
+        var lastEventAt: Date
+        /// Set when the session's `Stop` event arrived; drives the ten-minute
+        /// linger of a finished row. nil while the session is live.
+        var finishedAt: Date?
+    }
+
     func startMonitoring() {
         scanForSessions()
         rescheduleScanTimer(interval: 3.0)
@@ -319,6 +344,12 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: codeArtsSessions)
             activeIds.formUnion(codeArtsSessions.map { $0.id })
 
+            // No filesystem source either: rows come from ZCode's own hook
+            // stream, one heartbeat per payload, see `registerZcodeSession`.
+            let zcodeRows = self.scanZcodeSessions()
+            activeSessions.append(contentsOf: zcodeRows)
+            activeIds.formUnion(zcodeRows.map { $0.id })
+
             DispatchQueue.main.async {
                 for session in activeSessions {
                     session.completionMarker = self.stableCompletionMarker(for: session)
@@ -375,18 +406,15 @@ class AgentManager: ObservableObject {
                         }()
 
                         let effectiveStatus: AgentStatus = {
-                            // CodeBuddy has no transcript parser, so the scan
-                            // knows nothing beyond "this pid is alive". Its
-                            // placeholder `.idle` must never overwrite a status
-                            // a hook just derived — hooks are the only source
-                            // of truth for this platform.
-                            // CodeBuddy and CodeArts have no transcript parser,
-                            // so the scan knows nothing beyond "this pid is
-                            // alive". Their placeholder `.idle` must never
-                            // overwrite a status a hook just derived — for
-                            // these two platforms the hook/plugin is the only
-                            // source of truth for status.
-                            if session.agentType == .codebuddy || session.agentType == .codeArts {
+                            // CodeBuddy, CodeArts and ZCode have no
+                            // transcript parser, so the scan knows nothing
+                            // beyond "the source still reports this session".
+                            // Their placeholder `.idle` must never overwrite
+                            // a status a hook just derived — for these
+                            // platforms the hook/plugin is the only source of
+                            // truth for status.
+                            if session.agentType == .codebuddy || session.agentType == .codeArts
+                                || session.agentType == .zcode {
                                 return self.sessions[idx].status
                             }
                             // Trae has no hooks at all, so the snapshot watcher
@@ -464,7 +492,8 @@ class AgentManager: ObservableObject {
                         let s = self.sessions[idx]
                         if s.status != effectiveStatus { s.status = effectiveStatus }
                         if s.taskName != session.taskName { s.taskName = session.taskName }
-                        if session.agentType != .codebuddy && session.agentType != .codeArts,
+                        if session.agentType != .codebuddy && session.agentType != .codeArts
+                            && session.agentType != .zcode,
                            s.subtitle != session.subtitle {
                             s.subtitle = session.subtitle
                         }
@@ -1946,17 +1975,137 @@ class AgentManager: ObservableObject {
     }
 
     /// Why a row just disappeared, using the vocabulary in `GLOSSARY.md`.
-    /// Only CodeArts can be attributed precisely: its rows come from an
-    /// in-memory registry, so "entry gone" means TTL fired and "still
-    /// registered but the pid is dead" means the session ended. For every
+    /// Only CodeArts and ZCode can be attributed precisely: their rows come
+    /// from an in-memory registry, so "entry gone" means TTL fired. For every
     /// other platform the scanner merely stopped reporting the session, which
     /// is not a cause.
     private func dropReason(for session: AgentSession) -> String {
-        guard session.agentType == .codeArts else { return "scan-absent" }
-        let registered = codeArtsRegistryQueue.sync { codeArtsSessions[session.id] != nil }
-        if !registered { return "ttl" }
-        if !Self.isProcessRunning(pid: session.pid) { return "pid-gone" }
-        return "unknown"
+        switch session.agentType {
+        case .codeArts:
+            let registered = codeArtsRegistryQueue.sync { codeArtsSessions[session.id] != nil }
+            if !registered { return "ttl" }
+            if !Self.isProcessRunning(pid: session.pid) { return "pid-gone" }
+            return "unknown"
+        case .zcode:
+            // No pid check here: the hook's parent is a transient helper of
+            // the GUI, so a dead pid says nothing about the conversation.
+            let registered = zcodeRegistryQueue.sync { zcodeSessions[session.id] != nil }
+            return registered ? "unknown" : "ttl"
+        default:
+            return "scan-absent"
+        }
+    }
+
+    // MARK: - ZCode (GUI, hook-fed — ADR 0014)
+
+    /// Recorded for every ZCode hook payload. ZCode has no transcript or
+    /// database this app can poll, so the hook stream is the only source of
+    /// truth for both existence and status. `eventName` is nil for a
+    /// permission payload, otherwise the hook_event_name of a lifecycle event.
+    ///
+    /// On first sight the session row is inserted directly instead of waiting
+    /// for the next scan, so the very event that revealed the session can
+    /// still land on it (e.g. a `Stop` right after app launch plays its
+    /// completion sound instead of dissolving into an idle placeholder).
+    func registerZcodeSession(sessionId: String, pid: Int32?, cwd: String?, eventName: String?) {
+        guard !sessionId.isEmpty, sessionId != "unknown" else { return }
+
+        let now = Date()
+        var isNew = false
+        zcodeRegistryQueue.sync {
+            if var existing = zcodeSessions[sessionId] {
+                existing.lastEventAt = now
+                // Any non-Stop event restarts the linger clock: a new turn
+                // after a finished one must not be dropped because the old
+                // finishedAt is still set.
+                existing.finishedAt = eventName == "Stop" ? now : nil
+                zcodeSessions[sessionId] = existing
+            } else {
+                isNew = true
+                zcodeSessions[sessionId] = ZcodeSessionReport(
+                    pid: pid ?? 0,
+                    cwd: cwd,
+                    lastEventAt: now,
+                    finishedAt: eventName == "Stop" ? now : nil
+                )
+            }
+        }
+
+        let insertRow: () -> Void = {
+            guard !self.knownSessionIds.contains(sessionId),
+                  !self.sessions.contains(where: { $0.id == sessionId }) else { return }
+            let name = cwd.map { ($0 as NSString).lastPathComponent } ?? "ZCode"
+            self.sessions.append(AgentSession(
+                id: sessionId,
+                agentType: .zcode,
+                // pid 0, like Trae and WorkBuddy: every ZCode conversation
+                // reports the SAME hook parent (the app's helper process), so
+                // a nonzero pid would make the pid-based session resolution
+                // merge concurrent conversations into one row. The id alone
+                // is the identity.
+                pid: 0,
+                taskName: name.isEmpty ? "ZCode" : name,
+                status: .idle,
+                terminalApp: "ZCode",
+                workingDirectory: cwd
+            ))
+            self.knownSessionIds.insert(sessionId)
+            islandTrace("row-add", "agent=zcode id=\(sessionId) pid=\(pid ?? 0) source=hook-direct")
+        }
+        if Thread.isMainThread {
+            if isNew { insertRow() }
+        } else {
+            DispatchQueue.main.sync(execute: {
+                if isNew { insertRow() }
+            })
+        }
+
+        if isNew {
+            debugLog("[ZCode] session appeared id=\(sessionId) pid=\(pid ?? 0)")
+            // The scan still has to see the row through the registry so the
+            // removal pass does not drop it as scan-absent.
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.scanForSessions()
+            }
+        }
+    }
+
+    /// Builds rows from the ZCode registry. Status is always the `.idle`
+    /// placeholder — the hook stream is the status source of truth, and the
+    /// merge layer preserves whatever it derived (same contract as CodeBuddy
+    /// and CodeArts). The registry only decides how long a row stays:
+    /// thirty minutes of event activity, or ten minutes past a finished turn.
+    private func scanZcodeSessions() -> [AgentSession] {
+        let snapshot = zcodeRegistryQueue.sync { () -> [String: ZcodeSessionReport] in
+            let cutoff = Date().addingTimeInterval(-AgentManager.zcodeReportTTL)
+            zcodeSessions = zcodeSessions.filter { $0.value.lastEventAt >= cutoff }
+            return zcodeSessions
+        }
+
+        let now = Date()
+        var sessions: [AgentSession] = []
+        for (sessionId, report) in snapshot {
+            // A finished turn lingers ten minutes, then the row drops — same
+            // shape as Trae and WorkBuddy.
+            if let finishedAt = report.finishedAt,
+               now.timeIntervalSince(finishedAt) >= AgentManager.zcodeFinishedStaleAfter {
+                continue
+            }
+
+            let name = report.cwd.map { ($0 as NSString).lastPathComponent } ?? "ZCode"
+            sessions.append(AgentSession(
+                id: sessionId,
+                agentType: .zcode,
+                // pid 0 — see registerZcodeSession: the hook parent is shared
+                // by every conversation, so it is not a session identity.
+                pid: 0,
+                taskName: name.isEmpty ? "ZCode" : name,
+                status: .idle,
+                terminalApp: "ZCode",
+                workingDirectory: report.cwd
+            ))
+        }
+        return sessions
     }
 
     // MARK: - Codex

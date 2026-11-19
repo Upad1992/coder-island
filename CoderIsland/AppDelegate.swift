@@ -229,6 +229,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.agentManager.registerCodeArtsSession(sessionId: sessionId, pid: pid, cwd: cwd)
         }
 
+        // Every ZCode hook payload doubles as a session heartbeat; see
+        // AgentManager.registerZcodeSession.
+        server.onZcodeSession = { [weak self] sessionId, pid, cwd, eventName in
+            self?.agentManager.registerZcodeSession(
+                sessionId: sessionId, pid: pid, cwd: cwd, eventName: eventName
+            )
+        }
+
         server.onLifecycleEvent = { [weak self] eventName, sessionId, agentId, toolName, toolInput, errorMessage in
             self?.agentManager.applyHookEvent(
                 eventName: eventName,

@@ -21,6 +21,14 @@ class HookInstaller {
     /// be seen before it is answered, and Claude relays `PreToolUse` too — the
     /// action line is what keeps the two apart without inspecting payloads.
     private let codebuddyEventScript = "coder-island-cb-event"
+    /// ZCode's launchers. Its `PermissionRequest` card is read-only (the
+    /// decision happens in ZCode's own dialog), so it gets a dedicated
+    /// permission launcher whose action (`permission-zc`) the app answers
+    /// immediately instead of holding the connection. `event-zc` is the
+    /// lifecycle relay; the action line keeps ZCode's events from being read
+    /// as Claude's, the same way `event-cb` works for CodeBuddy.
+    private let zcodePermissionScript = "coder-island-zc-permission"
+    private let zcodeEventScript = "coder-island-zc-event"
     private let statusLineScript = "coder-island-statusline"
 
     /// Cache directory for statusLine data (rate limits etc.)
@@ -93,6 +101,30 @@ class HookInstaller {
     /// reason the exception above exists.
     static let codebuddyPreToolUseMatcher = "AskUserQuestion"
 
+    /// ZCode lifecycle events we subscribe to (from the ZCode client's hook
+    /// documentation — exactly seven events exist; `PreToolUse` is deliberately
+    /// absent because it runs inline before *every* tool call and PostToolUse
+    /// plus UserPromptSubmit already cover liveness). `PermissionRequest` is
+    /// handled separately by `zcodePermissionScript`.
+    static let zcodeEventHookNames: [String] = [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+    ]
+
+    /// ZCode keeps its hooks in its own client config, not a settings.json:
+    /// `~/.zcode/cli/config.json`, under `hooks.events.<Event>`. The whole
+    /// block is disabled by default — configuration-file hooks only run when
+    /// `hooks.enabled` is true (no plugin hook exists to auto-enable it), so
+    /// the merge below always sets that flag. Everything else in the file
+    /// (plugins, mcp servers) must be preserved verbatim.
+    private var zcodeConfigFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".zcode/cli/config.json")
+    }
+
     private init() {}
 
     /// Bash snippet injected at the top of every generated hook script.
@@ -138,6 +170,7 @@ class HookInstaller {
         registerInClaudeSettings()
         registerInCodexSettings()
         registerInCodeBuddySettings()
+        registerInZcodeConfig()
     }
 
     private func createHookScripts() {
@@ -189,6 +222,22 @@ class HookInstaller {
         exit 0
         """
 
+        let zcodePermissionContent = """
+        #!/bin/bash
+        # Coder Island - ZCode Permission Hook (launcher)
+        \(Self.appGuard)
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission-zc "$PPID"
+        exit 0
+        """
+
+        let zcodeEventContent = """
+        #!/bin/bash
+        # Coder Island - ZCode Lifecycle Event Relay (launcher)
+        \(Self.appGuard)
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" event-zc "$PPID"
+        exit 0
+        """
+
         // StatusLine script: Claude Code calls this on every assistant
         // message with JSON on stdin containing rate_limits. We extract
         // and cache it so the app can read usage without spawning a
@@ -218,6 +267,8 @@ class HookInstaller {
         let askPath = hookDir.appendingPathComponent(askScript)
         let eventPath = hookDir.appendingPathComponent(eventScript)
         let codebuddyEventPath = hookDir.appendingPathComponent(codebuddyEventScript)
+        let zcodePermissionPath = hookDir.appendingPathComponent(zcodePermissionScript)
+        let zcodeEventPath = hookDir.appendingPathComponent(zcodeEventScript)
         let statusLinePath = hookDir.appendingPathComponent(statusLineScript)
 
         try? permissionContent.write(to: permissionPath, atomically: true, encoding: .utf8)
@@ -225,6 +276,8 @@ class HookInstaller {
         try? askContent.write(to: askPath, atomically: true, encoding: .utf8)
         try? eventContent.write(to: eventPath, atomically: true, encoding: .utf8)
         try? codebuddyEventContent.write(to: codebuddyEventPath, atomically: true, encoding: .utf8)
+        try? zcodePermissionContent.write(to: zcodePermissionPath, atomically: true, encoding: .utf8)
+        try? zcodeEventContent.write(to: zcodeEventPath, atomically: true, encoding: .utf8)
         try? statusLineContent.write(to: statusLinePath, atomically: true, encoding: .utf8)
 
         chmod(permissionPath.path, 0o755)
@@ -232,6 +285,8 @@ class HookInstaller {
         chmod(askPath.path, 0o755)
         chmod(eventPath.path, 0o755)
         chmod(codebuddyEventPath.path, 0o755)
+        chmod(zcodePermissionPath.path, 0o755)
+        chmod(zcodeEventPath.path, 0o755)
         chmod(statusLinePath.path, 0o755)
 
         debugLog("[HookInstaller] Scripts installed at \(hookDir.path)")
@@ -427,6 +482,7 @@ class HookInstaller {
 
         unregisterFromCodexSettings()
         unregisterFromCodeBuddySettings()
+        unregisterFromZcodeConfig()
     }
 
     // MARK: - Codex hook registration
@@ -639,6 +695,149 @@ class HookInstaller {
         (entry["hooks"] as? [[String: Any]])?.contains {
             ($0["command"] as? String)?.contains("coder-island") == true
         } ?? false
+    }
+
+    // MARK: - ZCode hook registration
+
+    /// Merge Coder Island's hooks into `~/.zcode/cli/config.json`.
+    ///
+    /// The file also holds the user's plugin and MCP configuration, so this is
+    /// a read-modify-write of the whole object: only the `hooks` subtree is
+    /// touched, and within it only entries whose commands contain
+    /// "coder-island" are replaced — a repeat install never accumulates and a
+    /// third-party hook survives.
+    private func registerInZcodeConfig() {
+        let url = zcodeConfigFileURL
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var root: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            root = existing
+        }
+
+        root["hooks"] = HookInstaller.mergingZcodeHooks(
+            into: root["hooks"] as? [String: Any] ?? [:],
+            permissionCommand: hookDir.appendingPathComponent(zcodePermissionScript).path,
+            eventCommand: hookDir.appendingPathComponent(zcodeEventScript).path
+        )
+
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        do {
+            try SettingsFileStore.writeValidatedJSON(data, to: url)
+            debugLog("[HookInstaller] ZCode hooks registered in \(url.path)")
+        } catch {
+            debugLog("[HookInstaller] ZCode config write failed: \(error)")
+        }
+    }
+
+    /// Remove only Coder Island's entries, leaving the user's own hooks and
+    /// every other settings key alone. `hooks.enabled` is deliberately left
+    /// untouched: the user or a plugin may rely on it, and `enabled: true`
+    /// with no hooks is harmless.
+    private func unregisterFromZcodeConfig() {
+        let url = zcodeConfigFileURL
+        guard let data = try? Data(contentsOf: url),
+              var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var hooks = root["hooks"] as? [String: Any],
+              var events = hooks["events"] as? [String: Any] else { return }
+
+        for key in [HookInstaller.zcodePermissionEventName] + HookInstaller.zcodeEventHookNames {
+            guard var entries = events[key] as? [[String: Any]] else { continue }
+            entries.removeAll { HookInstaller.isCoderIslandEntry($0) }
+            if entries.isEmpty { events.removeValue(forKey: key) } else { events[key] = entries }
+        }
+
+        if events.isEmpty {
+            hooks.removeValue(forKey: "events")
+        } else {
+            hooks["events"] = events
+        }
+        if hooks.isEmpty {
+            root.removeValue(forKey: "hooks")
+        } else {
+            root["hooks"] = hooks
+        }
+
+        guard let writeData = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        do {
+            try SettingsFileStore.writeValidatedJSON(writeData, to: url)
+            debugLog("[HookInstaller] ZCode hooks removed from \(url.path)")
+        } catch {
+            debugLog("[HookInstaller] ZCode config write failed: \(error)")
+        }
+    }
+
+    /// The events key under which ZCode's permission hook is registered.
+    /// Split out so the merge, the unregister and the tests name one thing.
+    static let zcodePermissionEventName = "PermissionRequest"
+
+    /// Pure merge step, split out so the regression tests can prove the
+    /// user's existing hooks survive an install and that a second install is
+    /// a no-op — same contract as `mergingCodeBuddyHooks`.
+    ///
+    /// Configuration-file hooks in ZCode are disabled by default and no
+    /// plugin hook exists here to auto-enable the runner, so the merge always
+    /// sets `enabled: true` (pitfall #1 of the ZCode hook docs: entries
+    /// without it are silently skipped).
+    ///
+    /// - Parameters:
+    ///   - existingHooks: the file's current `hooks` object (may be empty).
+    ///   - permissionCommand: launcher for the `PermissionRequest` event.
+    ///   - eventCommand: launcher for every lifecycle event.
+    static func mergingZcodeHooks(
+        into existingHooks: [String: Any],
+        permissionCommand: String,
+        eventCommand: String
+    ) -> [String: Any] {
+        var hooks = existingHooks
+        // The enabled flag reads as false when absent, so an install that
+        // skipped it would write entries that never run. Setting it
+        // unconditionally is the difference between a hook that fires and one
+        // that silently doesn't; a user who wants it off turns off the Coder
+        // Island toggle instead, which uninstalls the entries entirely.
+        hooks["enabled"] = true
+
+        // ZCode runs hooks inline before it proceeds, so the timeout is the
+        // fuse that keeps a stuck helper from wedging the session. The
+        // launchers reply or exit immediately in every normal path; 5s caps
+        // the pathological one (the client default is 60s).
+        let permissionHook: [String: Any] = [
+            "type": "command",
+            "command": permissionCommand,
+            "timeoutMs": 5000,
+        ]
+        let eventHook: [String: Any] = [
+            "type": "command",
+            "command": eventCommand,
+            "timeoutMs": 5000,
+        ]
+
+        var events = hooks["events"] as? [String: Any] ?? [:]
+
+        var permissionEntries = events[HookInstaller.zcodePermissionEventName] as? [[String: Any]] ?? []
+        permissionEntries.removeAll { isCoderIslandEntry($0) }
+        // No matcher: the field is optional and omitted means every tool,
+        // which is what we want — ZCode ships more tools than any list we
+        // could hardcode (the same reasoning that keeps CodeBuddy's entry
+        // a catch-all).
+        permissionEntries.append(["hooks": [permissionHook]])
+        events[HookInstaller.zcodePermissionEventName] = permissionEntries
+
+        for key in zcodeEventHookNames {
+            var entries = events[key] as? [[String: Any]] ?? []
+            entries.removeAll { isCoderIslandEntry($0) }
+            entries.append(["hooks": [eventHook]])
+            events[key] = entries
+        }
+
+        hooks["events"] = events
+        return hooks
     }
 
     // MARK: - CodeArts plugin

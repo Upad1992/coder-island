@@ -55,6 +55,17 @@ class HookServer {
                              _ pid: Int32,
                              _ cwd: String?) -> Void)?
 
+    /// Invoked for every ZCode hook payload (permission-zc / event-zc). ZCode
+    /// sessions have no transcript or database this app can poll — the hook
+    /// stream is the only source that knows a session exists, so every event
+    /// doubles as a heartbeat. Wired to `AgentManager.registerZcodeSession`
+    /// by AppDelegate. `eventName` is the hook_event_name carried by event-zc
+    /// payloads (nil for permission-zc).
+    var onZcodeSession: ((_ sessionId: String,
+                          _ pid: Int32?,
+                          _ cwd: String?,
+                          _ eventName: String?) -> Void)?
+
     private init() {}
 
     func start() {
@@ -293,7 +304,62 @@ class HookServer {
                 self.onAskQuestion?(request)
             }
 
-        case "event", "event-cb", "event-ca":
+        case "permission-zc":
+            // ZCode's PermissionRequest hook. The card is read-only — the
+            // decision belongs to ZCode's own dialog — so the hook is
+            // answered "no decision" immediately and never holds the
+            // connection. ZCode still shows its own prompt; the card ends
+            // when the session's PostToolUse / PostToolUseFailure / Stop
+            // proves the call is no longer blocked, or by TTL (ADR 0014).
+            HookServer.dumpPayload(path: "/permission-zc", body: body)
+
+            let toolName = (json["tool_name"] as? String)
+                ?? (json["toolName"] as? String)
+                ?? "Unknown"
+            let toolInput = (json["tool_input"] as? [String: Any])
+                ?? (json["toolInput"] as? [String: Any])
+                ?? [:]
+            HookServer.traceEventIngress(
+                eventName: "PermissionRequest",
+                sessionId: sessionId,
+                agentId: nil,
+                toolName: toolName,
+                pid: hookPid
+            )
+
+            // Register the session before the card is dispatched so the
+            // card lands on a row instead of starting life as an orphan.
+            // The canonical id (not the reported one) is what the row and
+            // the card are keyed by — one key everywhere.
+            DispatchQueue.main.async { [weak self] in
+                self?.onZcodeSession?(sessionId, hookPid, json["cwd"] as? String, nil)
+            }
+
+            if AgentCapabilitySettings.isEnabled(.notify, for: .zcode) {
+                // A permission ask for AskUserQuestion should quote the
+                // question, not its raw JSON; everything else gets the
+                // one-line tool description.
+                let description: String
+                if toolName == "AskUserQuestion",
+                   let fields = HookServer.questionFields(from: toolInput) {
+                    description = fields.title
+                } else {
+                    description = describeToolInput(tool: toolName, input: toolInput)
+                }
+                attachQuestionCard(
+                    fields: nil,
+                    sessionId: sessionId,
+                    toolUseId: HookServer.toolUseId(in: json),
+                    fallbackQuestion: description.isEmpty
+                        ? "ZCode needs your permission to run a tool"
+                        : description,
+                    sourceToolName: toolName
+                )
+            }
+
+            reply(Data("{}".utf8))
+
+        case "event", "event-cb", "event-ca", "event-zc":
             // Generic lifecycle event relay for PreToolUse / PostToolUse /
             // PostToolUseFailure / Stop / StopFailure / UserPromptSubmit.
             // These don't need to wait for a UI decision — respond with an
@@ -309,6 +375,7 @@ class HookServer {
             // on the other: Claude's AskUserQuestion reaches us as a real
             // `ask` request and must not also become a notice card.
             let isCodeBuddyEvent = action == "event-cb"
+            let isZcodeEvent = action == "event-zc"
             let eventName = json["hook_event_name"] as? String ?? ""
             let agentId = json["agent_id"] as? String
             let toolName = json["tool_name"] as? String
@@ -325,6 +392,17 @@ class HookServer {
                 toolName: toolName,
                 pid: hookPid
             )
+
+            // ZCode has no pollable session store, so every event doubles as
+            // a heartbeat. Registered before the lifecycle dispatch (both go
+            // through the main queue, FIFO) so applyHookEvent finds the row
+            // even on the very first event after launch. Canonical id — same
+            // key as the row and the card.
+            if isZcodeEvent {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onZcodeSession?(sessionId, hookPid, json["cwd"] as? String, eventName)
+                }
+            }
 
             // These two are the only candidates for "the CLI is waiting for the
             // user" on CodeBuddy, whose questions never reach PermissionRequest.
@@ -379,6 +457,20 @@ class HookServer {
                 handleQuestionNotification(json, sessionId: sessionId)
             } else if eventName == "PostToolUse", toolName == "AskUserQuestion" {
                 // The user answered it in the terminal; the tool call is over.
+                retireNoticeCards(
+                    sessionId: sessionId,
+                    toolUseId: HookServer.toolUseId(in: json),
+                    reason: "tool-completed"
+                )
+            }
+
+            // ZCode's permission card is read-only and its decision happened
+            // in ZCode's own dialog. Tool calls are serial within a session,
+            // so any of these three events proves the blocked call is no
+            // longer blocked: the tool ran, it was refused, or the turn ended.
+            if isZcodeEvent,
+               eventName == "PostToolUse" || eventName == "PostToolUseFailure"
+                   || eventName == "Stop" {
                 retireNoticeCards(
                     sessionId: sessionId,
                     toolUseId: HookServer.toolUseId(in: json),
@@ -540,11 +632,14 @@ class HookServer {
 
     /// Show a read-only question card. Both sources go through here so every
     /// card carries the tool call it belongs to and is retired the same way.
+    /// `sourceToolName` feeds the ingress trace only; the established caller
+    /// (CodeBuddy questions) keeps its historical label.
     private func attachQuestionCard(
         fields: HookServer.QuestionFields?,
         sessionId: String,
         toolUseId: String?,
-        fallbackQuestion: String
+        fallbackQuestion: String,
+        sourceToolName: String = "AskUserQuestion"
     ) {
         // One card per session: a second prompt while one is on screen is noise
         // and would leave a card behind that nothing can retire.
@@ -564,7 +659,7 @@ class HookServer {
         )
         HookServer.traceEventIngress(
             eventName: "NoticeCard", sessionId: sessionId, agentId: nil,
-            toolName: "AskUserQuestion", pid: nil
+            toolName: sourceToolName, pid: nil
         )
         DispatchQueue.main.async { [weak self] in
             self?.onAskQuestion?(request)
@@ -1149,6 +1244,7 @@ struct PermissionRequest: Identifiable {
         case .claude: return "Claude"
         case .codebuddy: return "CodeBuddy"
         case .codeArts: return "CodeArts"
+        case .zcode: return "ZCode"
         }
     }
 
@@ -1157,9 +1253,11 @@ struct PermissionRequest: Identifiable {
     /// CodeBuddy 2.167.0's interactive path reads `decision.behavior` only and
     /// returns before touching `updatedPermissions`, so the rule is silently
     /// dropped (measured — see `docs/codebuddy-hooks.md` §9). Offering the
-    /// button would promise something the platform doesn't do.
+    /// button would promise something the platform doesn't do. ZCode's
+    /// decision-writeback schema is unverified, and its cards are read-only
+    /// anyway, so it is excluded on the same principle.
     var canPersistRule: Bool {
-        origin != .codebuddy
+        origin != .codebuddy && origin != .zcode
     }
 
     /// "Yes, and switch to auto mode" travels the same `updatedPermissions`
@@ -1185,6 +1283,7 @@ enum PermissionOrigin {
     case claude
     case codebuddy
     case codeArts
+    case zcode
 
     /// The platform a request came from, so capability switches can be read
     /// without every call site inventing its own mapping.
@@ -1193,6 +1292,7 @@ enum PermissionOrigin {
         case .claude: return .claudeCode
         case .codebuddy: return .codebuddy
         case .codeArts: return .codeArts
+        case .zcode: return .zcode
         }
     }
 }

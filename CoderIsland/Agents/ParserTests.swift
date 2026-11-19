@@ -905,6 +905,65 @@ enum ParserTests {
                     && eventCounts.allSatisfy { $0 == 1 }
             },
             LogicTestCase(
+                "ZCode install keeps the user's hooks and enables the runner",
+                note: "config-file hooks are disabled by default; without enabled:true the entries would silently never run"
+            ) {
+                let userStopCommand = "bash ~/.zcode/scripts/my-own-stop.sh"
+                let userStopEntry: [String: Any] = [
+                    "hooks": [["type": "command", "command": userStopCommand] as [String: Any]]
+                ]
+                let existingHooks: [String: Any] = [
+                    "events": ["Stop": [userStopEntry]]
+                ]
+
+                let merged = HookInstaller.mergingZcodeHooks(
+                    into: existingHooks,
+                    permissionCommand: "/x/coder-island-zc-permission",
+                    eventCommand: "/x/coder-island-zc-event"
+                )
+                // enabled must be forced on; the user's Stop entry survives
+                // alongside ours; every subscribed event exists.
+                guard merged["enabled"] as? Bool == true else { return false }
+                let events = merged["events"] as? [String: Any] ?? [:]
+                let stopEntries = events["Stop"] as? [[String: Any]] ?? []
+                let permissionEntries = events[HookInstaller.zcodePermissionEventName] as? [[String: Any]] ?? []
+                let preservedStop = (stopEntries.first?["hooks"] as? [[String: Any]])?
+                    .first?["command"] as? String
+                let ourStop = stopEntries.count == 2 ? stopEntries[1] : nil
+                let ourStopCommand = (ourStop?["hooks"] as? [[String: Any]])?
+                    .first?["command"] as? String
+                let lifecycleCounts = HookInstaller.zcodeEventHookNames.map {
+                    (events[$0] as? [[String: Any]])?.count ?? -1
+                }
+                return stopEntries.count == 2
+                    && preservedStop == userStopCommand
+                    && ourStopCommand == "/x/coder-island-zc-event"
+                    && permissionEntries.count == 1
+                    && HookInstaller.isCoderIslandEntry(permissionEntries[0])
+                    && lifecycleCounts.allSatisfy { $0 == 1 }
+            },
+            LogicTestCase(
+                "ZCode install is idempotent",
+                note: "install() runs on every launch; entries must not accumulate"
+            ) {
+                let once = HookInstaller.mergingZcodeHooks(
+                    into: [:],
+                    permissionCommand: "/x/coder-island-zc-permission",
+                    eventCommand: "/x/coder-island-zc-event"
+                )
+                let twice = HookInstaller.mergingZcodeHooks(
+                    into: once,
+                    permissionCommand: "/x/coder-island-zc-permission",
+                    eventCommand: "/x/coder-island-zc-event"
+                )
+                let events = twice["events"] as? [String: Any] ?? [:]
+                let permissionCount = (events[HookInstaller.zcodePermissionEventName] as? [[String: Any]])?.count ?? -1
+                let lifecycleCounts = HookInstaller.zcodeEventHookNames.map {
+                    (events[$0] as? [[String: Any]])?.count ?? -1
+                }
+                return permissionCount == 1 && lifecycleCounts.allSatisfy { $0 == 1 }
+            },
+            LogicTestCase(
                 "Allow-always suggestion parses Claude's shape",
                 note: "addRules + rules[] + localSettings"
             ) {
