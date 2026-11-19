@@ -1,50 +1,43 @@
-# 交接说明（截至 2026-10-25 夜；Warp / Ghostty 跳回已关闭，DuMate 图标改「D」已验收）
+# 交接说明（截至 2026-11-20 凌晨；Qoder CN 通知接入已编码完成，GUI 实测未做）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
-不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 24 条」）。需求见 `SRS.md`，
+不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 1 条」）。需求见 `SRS.md`，
 术语见 `GLOSSARY.md`，卡片动作对照 `docs/card-actions.md`，决策 `docs/adr/`，已知缺口
 `docs/known-gaps.md`。**本文件只记录当前精确位置和下一步的落点，每轮整篇重写。**
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`；`stable` 已包含本轮全部提交，并打了 **`v0.10-stable`**（稳定起点）。未 push
-- `SRS.md §13` 阶段 0–9 全部 ✅，剩下的活不在那张表里，看本文件 §3
-- **本轮（2026-10-25 夜）**：文档部分 = Warp / Ghostty 跳回关闭；代码部分 = DuMate 精灵由「H」改「D」
-  （`BUILD SUCCEEDED`，已 `ditto` 装进 `/Applications` 并重启；ardot 稿已同步；**用户已肉眼验收通过**）
-- 安装/测试顺序（真要重装时）：`ditto` 装 → 退 app → 跑 `--run-parser-tests` → 核对归属后停测试实例
-  → 删 socket → `open -a`（§7.1 第 1、23 条）
+- **work tree `~/Workspace/IndependentProject/coder-island-qoder`，分支 `feat/qoder-notifications`**
+  （基于 stable @ b1b7d85；主 checkout 仍停在 `stable`，本轮没动它）。
+- 本轮提交：`e895adc feat(qoder): 接入 Qoder CN 通知与跳回`（代码）；文档提交见 §3。
+- `BUILD SUCCEEDED`；`--run-parser-tests` **64/64 通过**（含新增 3 例 Qoder 用例）。
+  测试跑完后已按 §7.1 第 1 条恢复：测试实例已停、socket 已删、生产 app 已用
+  `/Applications` 里的旧版本重启（pid 会变，看 `ps`）。
+- 设计与证据全部写在 **`docs/adr/0014-qoder-hook-channel.md`** —— 想动手前先读它。
 
-## 2. 本轮结论：Warp / Ghostty 跳回不投入
+## 2. 本轮做了什么
 
-| 事实 | 证据（measured） |
-|---|---|
-| 这台机器上没有 Warp / Ghostty | `/Applications` 只有 `iTerm.app`；`mdfind` 空；Caskroom 空；在跑的只有 `iTerm2` |
-| 用户只用 iTerm2，Terminal.app 上不跑 agent | 用户 2026-10-25 明确 |
-| 那两段代码是上游继承的 | `75d6d5a`（2026-04-03，作者 `luo`），本机不可达 |
-| iTerm2 走 AppleScript 读 `tty`，精确 | `AgentStatus.swift:1175-1204`，2026-10-22 实测可用 |
+Qoder CN（阿里 GUI agent）按用户需求接入：权限请求或一轮结束时通知 + 跳回 app。
+与 Trae 的本质差别：**Qoder GUI 会话什么都不落盘**（projects jsonl 只有 CLI 写、segments
+只有内部 phase），轮询没有对象；但它的 hook 系统与 Claude 协议同构且 GUI/CLI 共用同一
+runtime，所以走 hook 通道。会话模型是 hook 事件注册表（CodeArts 心跳注册表的加厚版），
+`Stop` 事件即一轮结束并播完成音；跳转零代码（`terminalApp = "Qoder CN"` 命中通用
+`app.activate` 分支）；能力上限 notify + jump（approve 理论可行但未实测，先不开）。
 
-**决定与后续拓展全部写进 `docs/adr/0013-skip-warp-ghostty-jump.md`**：为什么不投入、代码为什么保留不删、
-留下的两处地雷（Ghostty 的未验证 Cmd+N 兜底、Warp 的标签闪现），以及将来装了 Warp / Ghostty 时的取证触发条件。
-**不要再重开这条调研** —— 没有安装就没有可取证的对象。
+## 3. 下一步（按顺序）
 
-顺带修正了一条错的旧记录：`docs/known-gaps.md` 里曾写「Terminal 走 AppleScript」，代码里不是，已改。
-
-## 3. 待办
-
-| 序 | 任务 | 位置 | 状态 |
+| 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
-| 1 | push、打新 tag | —— | **只有用户能做** |
-| 2 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
-| 3 | CodeArts 卡量过大 | `docs/codearts-investigation.md §11` | 有意不修（改用户配置需逐条同意） |
-| 4 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；触发条件写在 ADR 里 |
-| 5 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
+| 1 | **GUI 实测**：装新 build → 开 `askHooksEnabled`（会写 `~/.qoder-cn/settings.json`）→ 用户跑一次真实 Qoder GUI 会话 → 看 `~/Library/Logs/CoderIsland/hook-ingress.log` 是否出现 `event-qoder` / `PermissionRequest` | ADR 0014 结论 5 | **唯一悬而未决的推断**。装 build 前记得 `ditto` 到位（§7.1 第 10 条）；写 `~/.qoder-cn/settings.json` 前先 `cp` 备份（§9），并把备份路径报给用户 |
+| 2 | 实测通过 → 考虑升 `.approve`（`PermissionRequest` 回 decision 协议上支持） | `AgentStatus.swift` 能力矩阵 | 须先测 GUI 回写 |
+| 3 | 实测通过 + 用户验收 → 合 `stable` + 打 tag（如 `v0.11-qoder`） | —— | **只有用户能做**；本分支不许 push/tag/merge |
+| 4 | 若 GUI 不触发用户 hooks：退回轮询方案重新调研，或关掉这条线 | ADR 0014 重估触发条件 | 不要在未实测前改设计 |
 
 ## 4. 新会话提示词（可直接粘贴）
 
 ```
-这轮没有排定的任务，先问我要做什么。
-
-如果话题涉及「跳回」：先读 docs/adr/0013-skip-warp-ghostty-jump.md。
-Warp / Ghostty 本机没装，那边的调研已经关闭，不要重开；iTerm2 那条是精确路径，别动。
+继续 Qoder 接入的实测：先读 docs/adr/0014-qoder-hook-channel.md 和 HANDOFF.md §3。
+work tree 在 ~/Workspace/IndependentProject/coder-island-qoder（分支 feat/qoder-notifications），
+不要在主 checkout 动手。实测前按 §9 备份 ~/.qoder-cn/settings.json 并征得同意。
 AGENTS.md 会自动注入，不用读。
 ```
