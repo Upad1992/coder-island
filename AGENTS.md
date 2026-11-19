@@ -230,6 +230,13 @@ Do NOT test: UI views, AppleScript jump, window layer.
     对话框——按 ruleset 过滤必须配 permission 白名单，否则误杀就地审批。
     修复与验证见 `docs/codearts-card-volume.md`、`docs/adr/0014`。
 
+26. **CodeArts 子会话与主会话共享同一条总线**（实测 2026-11-20）：内核会在任务中途派生
+    「Auto-Memory Extraction」子会话（`parentID=ses_silent`，全 deny 权限）写记忆，子会话结束
+    也会向总线发布自己的 `session.idle`。插件转发 idle **必须按 `sessionID` 过滤**，否则子会话
+    一结束，主会话的行就被翻成 Just finished——ses_e09c 实测：子 idle 07:49:39，主会话实际
+    跑到 07:51:55 才真正结束。同理，插件启动时锁定 sessionId 只认第一个 `session.created`，
+    不能被子会话抢占。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the

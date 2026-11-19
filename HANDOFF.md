@@ -16,9 +16,13 @@
   `ask` 交内核。取证全文见 `docs/codearts-card-volume.md`，决策见 `docs/adr/0014`。
 - **用户配置一个字都没改**：会话中用户曾同意的两条变更（`agent.build.permission` 放行读操作、
   记忆目录写入放行）经实测确认**不需要**——旧 §11 假设被推翻。
+- **本轮第二项修复**：会话行中途误报「Just finished」。根因：内核中途派生 Auto-Memory
+  Extraction 子会话，其 `session.idle` 走同一总线且被插件无过滤转发（AGENTS §7.1 第 26 条）。
+  修复：插件按 sessionID 过滤（`d9a1ec4`，插件哈希 `a73597eb`）。待观察：下一个多步任务行状态
+  是否只在真结束时翻转。
 - 已部署：插件已拷进 `~/.codeartsdoer/plugins/`；app 已重建并 `ditto` 进 `/Applications`
-  （三方哈希一致 `75c29853…`）。正在运行的 app 实例仍是旧二进制（不影响本修复，插件跑在
-  CodeArts 内核里）；已开着的 CodeArts 会话也是旧插件，**新会话才生效**。
+  （插件哈希 `a73597eb` 三方一致）。正在运行的 app 实例旧二进制不影响本修复（插件跑在
+  CodeArts 内核里）；**已开着的 CodeArts 会话仍是旧插件，新会话才生效**。
 - `--run-parser-tests` 未跑过本轮（改的是 TS 插件资源，不碰 Swift 代码路径）。
 
 ## 2. 真会话验收结果（2026-11-20，ses_e09d826d…）
@@ -36,12 +40,13 @@
 | 序 | 任务 | 位置 | 状态 |
 |---|---|---|---|
 | 1 | ed_write 卡形态补测（可选，一次写 /tmp 步骤即可） | `docs/codearts-card-volume.md` §3 | 有空再测 |
-| 2 | hook socket 死线率当日偏高（ECONNRESET/EPIPE） | `docs/codearts-investigation.md §9.2` | 另案观察，未排期 |
-| 3 | push、打新 tag、合并 stable | —— | **只有用户能做** |
-| 4 | 会话内「始终允许」后的 ed_write/dotfile 白发卡 | `docs/codearts-card-volume.md` §4 | 有意不修（approved 集合不随钩子下发，量小） |
-| 5 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
-| 6 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；不要重开 |
-| 7 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
+| 2 | 会话行 Just finished 修复的观察确认（下一个多步任务） | `AgentManager.swift:233` | 等用户自然遇到 |
+| 3 | hook socket 死线率当日偏高（ECONNRESET/EPIPE） | `docs/codearts-investigation.md §9.2` | 另案观察，未排期 |
+| 4 | push、打新 tag、合并 stable | —— | **只有用户能做** |
+| 5 | 会话内「始终允许」后的 ed_write/dotfile 白发卡 | `docs/codearts-card-volume.md` §4 | 有意不修（approved 集合不随钩子下发，量小） |
+| 6 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
+| 7 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；不要重开 |
+| 8 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
 
 ## 4. 新会话提示词（可直接粘贴）
 
