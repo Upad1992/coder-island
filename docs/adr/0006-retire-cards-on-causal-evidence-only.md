@@ -107,7 +107,7 @@ Claude 侧缺 (c) 是**实际缺口**而不是理论缺口：用户在终端答�
 
 ## 顺带修正
 
-`CONTEXT.md` 声明「hook 超时必须长于 TTL」，但 `HookInstaller` 写的是 `timeout: 300`，TTL 滑块
+`GLOSSARY.md` 声明「hook 超时必须长于 TTL」，但 `HookInstaller` 写的是 `timeout: 300`，TTL 滑块
 上限也是 300——拉到最大即相等，谁先到是竞态。改为 600。
 
 ## 被否掉的替代方案

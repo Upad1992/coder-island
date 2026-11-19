@@ -1,6 +1,6 @@
 # 卡片动作说明
 
-本文件只定义「卡片上每一个可点的东西，到底向 agent 发了什么」。术语见 `CONTEXT.md`，
+本文件只定义「卡片上每一个可点的东西，到底向 agent 发了什么」。术语见 `GLOSSARY.md`，
 撤卡判据见 `docs/adr/0006-retire-cards-on-causal-evidence-only.md`。本文件不含示例。
 
 ## 1. 两种卡
