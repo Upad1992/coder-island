@@ -1,50 +1,54 @@
-# 交接说明（截至 2026-10-25 夜；Warp / Ghostty 跳回已关闭，DuMate 图标改「D」已验收）
+# 交接说明（截至 2026-11-20 凌晨；CodeArts 白发卡已修，等真会话验收）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
-不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 24 条」）。需求见 `SRS.md`，
+不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 25 条」）。需求见 `SRS.md`，
 术语见 `GLOSSARY.md`，卡片动作对照 `docs/card-actions.md`，决策 `docs/adr/`，已知缺口
 `docs/known-gaps.md`。**本文件只记录当前精确位置和下一步的落点，每轮整篇重写。**
 
 ## 1. 现在在哪
 
-- 分支 `feat/multi-agent-notch`；`stable` 已包含本轮全部提交，并打了 **`v0.10-stable`**（稳定起点）。未 push
-- `SRS.md §13` 阶段 0–9 全部 ✅，剩下的活不在那张表里，看本文件 §3
-- **本轮（2026-10-25 夜）**：文档部分 = Warp / Ghostty 跳回关闭；代码部分 = DuMate 精灵由「H」改「D」
-  （`BUILD SUCCEEDED`，已 `ditto` 装进 `/Applications` 并重启；ardot 稿已同步；**用户已肉眼验收通过**）
-- 安装/测试顺序（真要重装时）：`ditto` 装 → 退 app → 跑 `--run-parser-tests` → 核对归属后停测试实例
-  → 删 socket → `open -a`（§7.1 第 1、23 条）
+- 分支 **`fix/codearts-card-volume`**（从 `stable` 切出）。
+  提交：`131f366`（插件修复 + 回归 fixtures）、`03b1e6d`（文档）。未 push、未合并。
+- **本轮做了什么**：CodeArts 卡量过大（HANDOFF 旧待办第 3 条）已定位为**白发卡**——内核先触发
+  `permission.ask` 插件钩子、后评估自己的 ruleset，而 ruleset 本来就放行
+  read/glob/grep/webfetch/external_directory(+_read)（≈87% 卡量）。修复在插件
+  `coder-island.ts`：按钩子 input 里的 ruleset 跳过无歧义放行的卡，`output.status` 保持
+  `ask` 交内核。取证全文见 `docs/codearts-card-volume.md`，决策见 `docs/adr/0014`。
+- **用户配置一个字都没改**：会话中用户曾同意的两条变更（`agent.build.permission` 放行读操作、
+  记忆目录写入放行）经实测确认**不需要**——旧 §11 假设被推翻。
+- 已部署：插件已拷进 `~/.codeartsdoer/plugins/`；app 已重建并 `ditto` 进 `/Applications`
+  （三方哈希一致 `75c29853…`）。正在运行的 app 实例仍是旧二进制（不影响本修复，插件跑在
+  CodeArts 内核里）；已开着的 CodeArts 会话也是旧插件，**新会话才生效**。
+- `--run-parser-tests` 未跑过本轮（改的是 TS 插件资源，不碰 Swift 代码路径）。
 
-## 2. 本轮结论：Warp / Ghostty 跳回不投入
+## 2. 下一步（验收动作，只有用户能做）
 
-| 事实 | 证据（measured） |
-|---|---|
-| 这台机器上没有 Warp / Ghostty | `/Applications` 只有 `iTerm.app`；`mdfind` 空；Caskroom 空；在跑的只有 `iTerm2` |
-| 用户只用 iTerm2，Terminal.app 上不跑 agent | 用户 2026-10-25 明确 |
-| 那两段代码是上游继承的 | `75d6d5a`（2026-04-03，作者 `luo`），本机不可达 |
-| iTerm2 走 AppleScript 读 `tty`，精确 | `AgentStatus.swift:1175-1204`，2026-10-22 实测可用 |
-
-**决定与后续拓展全部写进 `docs/adr/0013-skip-warp-ghostty-jump.md`**：为什么不投入、代码为什么保留不删、
-留下的两处地雷（Ghostty 的未验证 Cmd+N 兜底、Warp 的标签闪现），以及将来装了 Warp / Ghostty 时的取证触发条件。
-**不要再重开这条调研** —— 没有安装就没有可取证的对象。
-
-顺带修正了一条错的旧记录：`docs/known-gaps.md` 里曾写「Terminal 走 AppleScript」，代码里不是，已改。
+1. **开一个新的 CodeArts CLI 会话**，随便跑一轮会读文件的任务。
+2. 核对 `docs/codearts-card-volume.md` §3 的三个信号：
+   - `/tmp/coder-island-codearts.log` 出现 `permission.ask skip verdict=allow permission=read …`；
+   - hook-ingress 里同轮 `PermissionRequest` 只剩 edit / external_directory_write / dotfile；
+   - 若出现 `no-skip … ruleset=missing`：该内核版本钩子不带 ruleset，过滤器自动退回现状，
+     需要另想信号源（不会更糟）。
+3. 验收通过 → 合并 `stable` + 打 tag（用户操作，agent 不 push 不 merge）。
 
 ## 3. 待办
 
 | 序 | 任务 | 位置 | 状态 |
 |---|---|---|---|
-| 1 | push、打新 tag | —— | **只有用户能做** |
-| 2 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
-| 3 | CodeArts 卡量过大 | `docs/codearts-investigation.md §11` | 有意不修（改用户配置需逐条同意） |
-| 4 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；触发条件写在 ADR 里 |
-| 5 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
+| 1 | CodeArts 白发卡真会话验收（见 §2） | `docs/codearts-card-volume.md` | **等用户** |
+| 2 | push、打新 tag | —— | **只有用户能做** |
+| 3 | 会话内「始终允许」后的 ed_write/dotfile 白发卡 | `docs/codearts-card-volume.md` §4 | 有意不修（approved 集合不随钩子下发，量小） |
+| 4 | 7.3 auto mode 真机测 | `docs/known-gaps.md §Claude Code` | 等用户遇到时 |
+| 5 | Warp / Ghostty / Terminal 跳回 | `docs/adr/0013` | 已关闭；不要重开 |
+| 6 | iTerm2 跳回失败时界面无提示 | `AgentStatus.swift:1207-1212` | 未遇到就不修 |
 
 ## 4. 新会话提示词（可直接粘贴）
 
 ```
-这轮没有排定的任务，先问我要做什么。
-
-如果话题涉及「跳回」：先读 docs/adr/0013-skip-warp-ghostty-jump.md。
-Warp / Ghostty 本机没装，那边的调研已经关闭，不要重开；iTerm2 那条是精确路径，别动。
+上一轮修了 CodeArts 白发卡（分支 fix/codearts-card-volume），先问验收结果：
+跑一轮 CodeArts 会话后核对 docs/codearts-card-volume.md §3 的信号。
+如果话题涉及 CodeArts 卡量：先读 docs/codearts-card-volume.md 与 docs/adr/0014，
+不要按 docs/codearts-investigation.md §11 的旧配置路线动手（已被 §12 推翻）。
+跳回话题先读 docs/adr/0013；Warp / Ghostty 那条已关闭，不要重开。
 AGENTS.md 会自动注入，不用读。
 ```
