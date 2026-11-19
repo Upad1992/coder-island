@@ -3,8 +3,11 @@
 // Installed at ~/.codeartsdoer/plugins/coder-island.ts. CodeArts is a fork of
 // opencode and loads external plugins from that directory at startup.
 //
-// The plugin does two things: announce the session so Coder Island can show a
-// row for it, and relay "this turn ended".
+// The plugin does three things: announce the session so Coder Island can show
+// a row for it, relay "this turn ended", and suppress permission cards that
+// the kernel is about to allow on its own (see docs/codearts-card-volume.md —
+// measured 2026-11-20: the hook fires BEFORE the kernel evaluates its ruleset,
+// so every ruleset-allowed read/glob/… used to draw a no-op card).
 //
 // Hard rule (AGENTS.md §7.1 item 20): nothing here may await indefinitely.
 // `permission.ask` is awaited serially by the kernel, so a hung handler wedges
@@ -231,6 +234,90 @@ async function announce(force = false): Promise<void> {
 
 diag(`eval pid=${process.pid}`)
 
+/// ── Card suppression for asks the kernel decides on its own ────────────────
+///
+/// Measured 2026-11-20 (docs/codearts-card-volume.md): the kernel's
+/// `transformPermissionService` wrapper triggers the `permission.ask` hook
+/// BEFORE it evaluates its ruleset, and that ruleset already contains
+/// `allow` rules for the plain read-style permissions (the vendored template
+/// plus the persisted "always" store). For those, the TUI never asks — the
+/// card we drew was a no-op that blocked the tool call for nothing. The
+/// kernel log pairs with ours 1:1: hook at 09:34:16.411Z, `evaluated →
+/// action=allow` at .412.
+///
+/// This list is the measured no-op set only. `edit` is deliberately absent:
+/// its ruleset verdict is also `allow`, but its real gate is the separate
+/// apply-patch dialog, so its card is a genuine decision point.
+/// `external_directory_write` / `dotfile` stay carded too — their ruleset
+/// verdict is `ask` and the TUI really pops (`"asking"` lines in the kernel
+/// log).
+const RULESET_DECIDED_PERMISSIONS: ReadonlySet<string> = new Set([
+  "read",
+  "glob",
+  "grep",
+  "list",
+  "lsp",
+  "codesearch",
+  "webfetch",
+  "websearch",
+  "todowrite",
+  "doom_loop",
+  "task",
+  "external_directory",
+  "external_directory_read",
+])
+
+/// The kernel's rule matcher treats `*` as crossing `/` (measured: a bare
+/// `*` rule matched deeply nested paths, and `…/skills/*` matched a file
+/// directly inside), so a plain "replace `*` with `.*`" translation is the
+/// faithful mirror, not a path-aware glob.
+function globToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .split("*")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*")
+  return new RegExp("^" + escaped + "$")
+}
+
+/// Resolve the ruleset the kernel attaches to the hook input for one ask.
+///
+/// Returns `"allow"` only when every pattern matches an `allow` rule and
+/// nothing else — no `ask`, no `deny`, no unknown action. That is the one
+/// verdict that comes out the same under every rule precedence the kernel
+/// could plausibly apply (first-match, last-match, deny-priority), so it is
+/// the only one we may act on. Anything mixed or unknown returns `null` and
+/// the card is drawn as before.
+///
+/// Red line (AGENTS §6.4) is safe by construction: a skip never touches
+/// `output.status` — it stays `{status:"ask"}` and the kernel's own
+/// evaluation is the only thing that allows the tool call. A wrongly skipped
+/// ask degrades to the TUI prompt, never to a silent approval.
+function rulesetVerdict(
+  ruleset: unknown,
+  permission: string,
+  patterns: string[]
+): "allow" | null {
+  if (!Array.isArray(ruleset) || ruleset.length === 0) return null
+  if (patterns.length === 0) return null
+  for (const target of patterns) {
+    let sawAllow = false
+    let sawOther = false
+    for (const rule of ruleset as any[]) {
+      if (!rule || typeof rule !== "object") continue
+      if (typeof rule.permission !== "string") continue
+      if (rule.permission !== permission && rule.permission !== "*") continue
+      const pattern = typeof rule.pattern === "string" ? rule.pattern : "*"
+      if (!globToRegExp(pattern).test(target)) continue
+      if (rule.action === "allow") sawAllow = true
+      else sawOther = true
+    }
+    if (!(sawAllow && !sawOther)) return null
+  }
+  return "allow"
+}
+
+diag(`eval pid=${process.pid}`)
+
 export default {
   id: "coder-island",
 
@@ -292,6 +379,33 @@ export default {
         // card shows a real tool name.
         diag(`permission.ask input=${JSON.stringify(input).slice(0, 400)}`)
         try {
+          // Suppress the card when the kernel's own ruleset is about to allow
+          // the call anyway — measured 2026-11-20, the hook fires before that
+          // evaluation, so drawing a card here only blocked the tool call for
+          // an answer that changed nothing. The output stays untouched, so
+          // the kernel still decides; see rulesetVerdict above.
+          const permission = typeof input?.permission === "string" ? input.permission : ""
+          const patterns: string[] = Array.isArray(input?.patterns)
+            ? input.patterns.map((p: unknown) => String(p))
+            : []
+          if (permission && RULESET_DECIDED_PERMISSIONS.has(permission)) {
+            const verdict = rulesetVerdict(input?.ruleset, permission, patterns)
+            if (verdict === "allow") {
+              diag(
+                `permission.ask skip verdict=allow permission=${permission} ` +
+                  `patterns=${patterns.length} in ${Date.now() - started}ms`
+              )
+              return
+            }
+            // Allowlisted permission but no clean verdict: the one line below
+            // is what tells us the ruleset field went missing in some kernel
+            // version. Everything falls back to drawing the card.
+            diag(
+              `permission.ask no-skip permission=${permission} ruleset=${
+                Array.isArray(input?.ruleset) ? input.ruleset.length : "missing"
+              }`
+            )
+          }
           const reply = await request(
             "permission-ca",
             {
@@ -313,3 +427,9 @@ export default {
     }
   },
 }
+
+/// Named exports are inert: the loader reads `mod.default` only (measured,
+/// docs/codearts-investigation.md §3), so this never reaches the kernel. It
+/// exists so the verdict logic can be exercised against measured fixtures
+/// without standing up a kernel (bun test file, docs/codearts-card-volume.md).
+export const __test = { RULESET_DECIDED_PERMISSIONS, globToRegExp, rulesetVerdict }

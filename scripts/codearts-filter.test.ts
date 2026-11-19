@@ -1,0 +1,124 @@
+// Regression fixtures for the CodeArts card-suppression verdict
+// (CoderIsland/Resources/coder-island.ts `rulesetVerdict`).
+//
+// Run:  bun scripts/codearts-filter.test.ts
+// (bun is a dev-time tool only — nothing here ships, see AGENTS §6.3.)
+//
+// Every fixture mirrors measured data from docs/codearts-card-volume.md:
+//   G = the persisted always-store
+//       ~/.codeartsdoer/cli-data/storage/permission/global.json (read 2026-11-20)
+//   W = the vendored rule template the kernel appends to every ask ruleset
+//       (drained from the CLI binary, 2026-11-20)
+//   DENY = the sensitive-file rules baked into the binary
+import { __test } from "../CoderIsland/Resources/coder-island.ts"
+
+const { RULESET_DECIDED_PERMISSIONS, rulesetVerdict } = __test
+
+const G = [
+  { permission: "bash", pattern: "echo *", action: "allow" },
+  { permission: "bash", pattern: "grep *", action: "allow" },
+  { permission: "bash", pattern: "head *", action: "allow" },
+  { permission: "bash", pattern: "ls *", action: "allow" },
+  { permission: "bash", pattern: "rtk *", action: "allow" },
+  { permission: "websearch", pattern: "*", action: "allow" },
+  { permission: "external_directory_write", pattern: "*", action: "ask" },
+  { permission: "external_directory_read", pattern: "*", action: "allow" },
+  { permission: "dotfile", pattern: "*", action: "ask" },
+]
+
+const W = [
+  "read", "grep", "glob", "lsp", "codesearch", "browser", "edit", "write",
+  "deleteFile", "webfetch", "todowrite", "skill", "task", "doom_loop",
+  "external_directory",
+].map((p) => ({ permission: p, pattern: "*", action: "allow" }))
+
+const DENY = [
+  { permission: "read", pattern: "*/passwd", action: "deny" },
+  { permission: "read", pattern: "*.pem", action: "deny" },
+]
+
+const RULESET = [...G, ...W, ...DENY]
+
+let failures = 0
+function expect(name: string, actual: unknown, expected: unknown): void {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected)
+  if (!ok) {
+    failures += 1
+    console.log(`FAIL ${name}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`)
+  } else {
+    console.log(`ok   ${name}`)
+  }
+}
+
+// ── verdict cases (measured shapes) ─────────────────────────────────────────
+
+// Plain reads resolved to allow in the kernel log even while our card fired —
+// the definition of a no-op card.
+expect("deep read path → allow", rulesetVerdict(RULESET, "read", ["/Users/hezi/Workspace/IndependentProject/Agent/user-agents/RTK.md"]), "allow")
+expect("glob tool → allow", rulesetVerdict(RULESET, "glob", ["/Users/hezi/Workspace/**/*.swift"]), "allow")
+expect("grep tool → allow", rulesetVerdict(RULESET, "grep", ["*.md"]), "allow")
+expect("webfetch → allow", rulesetVerdict(RULESET, "webfetch", ["https://example.com"]), "allow")
+expect("todowrite → allow", rulesetVerdict(RULESET, "todowrite", ["*"]), "allow")
+// The memory write fires as plain external_directory (measured 2026-11-19,
+// diag 08:47:06Z) and the kernel allowed it (evaluated → allow).
+expect("external_directory memory write → allow", rulesetVerdict(RULESET, "external_directory", ["/Users/hezi/.codeartsdoer/memory/-Users-hezi-Workspace-IndependentProject-Agent/MEMORY.md"]), "allow")
+// The matched-rule shape from the kernel log, 2026-11-19 16:46:48.
+expect("always-approved pattern still matches", rulesetVerdict(RULESET, "read", ["/Users/hezi/.codeartsdoer/skills/UserSkillStatus.txt"]), "allow")
+
+// Real asks must never resolve to allow.
+expect("external_directory_write stays a card", rulesetVerdict(RULESET, "external_directory_write", ["/tmp/codearts-rv3-b1/file"]), null)
+expect("dotfile stays a card", rulesetVerdict(RULESET, "dotfile", ["/Users/hezi/.zshrc"]), null)
+// Sensitive reads carry a deny rule — mixed verdict, keep the card.
+expect("sensitive read (passwd) → null", rulesetVerdict(RULESET, "read", ["/etc/passwd"]), null)
+expect("sensitive read (*.pem) → null", rulesetVerdict(RULESET, "read", ["/Users/hezi/key.pem"]), null)
+
+// Degenerate inputs fall back to the card.
+expect("missing ruleset → null", rulesetVerdict(undefined, "read", ["/a/b"]), null)
+expect("empty ruleset → null", rulesetVerdict([], "read", ["/a/b"]), null)
+expect("no patterns → null", rulesetVerdict(RULESET, "read", []), null)
+expect("unknown permission → null", rulesetVerdict(RULESET, "some_future_tool", ["/a/b"]), null)
+// Mixed ask+allow can flip with rule precedence — never act on it.
+expect("ask+allow mix → null", rulesetVerdict([{ permission: "read", pattern: "*", action: "allow" }, { permission: "read", pattern: "/a/*", action: "ask" }], "read", ["/a/b"]), null)
+
+// `*` crosses `/` (measured: a bare `*` rule matched deeply nested paths).
+expect("bare * rule crosses separators", rulesetVerdict([{ permission: "read", pattern: "*", action: "allow" }], "read", ["/a/b/c/d"]), "allow")
+
+// ── the allowlist guard ─────────────────────────────────────────────────────
+
+// edit's ruleset verdict IS allow (W contains edit:*:allow), yet edit really
+// asks — its gate is the separate apply-patch dialog. The verdict alone would
+// wrongly suppress its card; the allowlist membership is what saves it.
+expect("edit not in allowlist", RULESET_DECIDED_PERMISSIONS.has("edit"), false)
+expect("edit verdict would be allow (guard required)", rulesetVerdict(RULESET, "edit", ["tmp/x.md"]), "allow")
+expect("external_directory_write not in allowlist", RULESET_DECIDED_PERMISSIONS.has("external_directory_write"), false)
+expect("bash not in allowlist", RULESET_DECIDED_PERMISSIONS.has("bash"), false)
+
+// ── the real handler path ───────────────────────────────────────────────────
+// Only the skip case may go through the hook: it returns before `request`,
+// so no socket is touched and no card can appear. A non-skip case here would
+// hit the real hook socket and draw a card on the user's screen.
+const pluginNs = await import("../CoderIsland/Resources/coder-island.ts")
+
+const hooks = await pluginNs.default.server({ directory: "/tmp/ci-card-volume-probe" })
+const output = { status: "ask" }
+const started = Date.now()
+await hooks["permission.ask"](
+  {
+    sessionID: "ses_testfixture",
+    permission: "read",
+    patterns: ["/Users/hezi/Workspace/IndependentProject/Agent/user-agents/RTK.md"],
+    always: ["*"],
+    ruleset: RULESET,
+  },
+  output
+)
+expect("handler skip leaves output untouched", output, { status: "ask" })
+if (Date.now() - started > 1000) {
+  failures += 1
+  console.log(`FAIL handler skip took ${Date.now() - started}ms — it must return before request()`)
+} else {
+  console.log("ok   handler skip returned without a round trip")
+}
+
+console.log(failures === 0 ? "\nall fixtures passed" : `\n${failures} fixture(s) FAILED`)
+process.exit(failures === 0 ? 0 : 1)
