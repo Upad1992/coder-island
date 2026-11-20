@@ -49,6 +49,15 @@ final class HookServerSocket {
 
     static let defaultPath: String = NSString(string: "~/.coder-island/hook.sock").expandingTildeInPath
 
+    /// How long one `recv` on an accepted connection may sleep before it
+    /// returns EAGAIN. Long enough for a Bun client that writes a tick after
+    /// `connect`, short enough that a connection which never writes is dropped
+    /// without pinning a worker.
+    static let recvTimeoutSeconds = 2
+    /// Total time the read loop may keep waiting for a peer that dribbles
+    /// bytes. Beyond it the connection is dropped and traced.
+    static let readBudgetSeconds: TimeInterval = 15
+
     private let path: String
     private let queue: DispatchQueue
     private var listenFd: Int32 = -1
@@ -152,6 +161,28 @@ final class HookServerSocket {
             // whole app.
             var one: Int32 = 1
             _ = setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            // Clear the O_NONBLOCK the listener passes down to every accepted
+            // fd, and bound the wait instead. The listener must stay
+            // non-blocking so acceptPending() can drain it, but macOS hands the
+            // same flag to the child: a non-blocking recv then returns
+            // -1/EAGAIN whenever the peer has not written yet, and the read
+            // loop below reads that as "helper finished writing" and closes
+            // with the payload still in flight. The plugin then sees
+            // ECONNRESET/EPIPE and falls back to the CLI's own prompt —
+            // measured 2026-11-20 as `conn-drop bytes=0`, reproduced with a
+            // raw-fd Swift probe (accepted: inheritsO_NONBLOCK=true,
+            // recv=-1 errno=35). CodeArts is hit hardest because its Bun
+            // runtime writes from the `connect` callback, a tick after the
+            // kernel has already handed us the fd; a bash helper has usually
+            // written before we are scheduled.
+            // SO_RCVTIMEO keeps a client that connects and never writes from
+            // pinning a worker thread.
+            _ = fcntl(clientFd, F_SETFL, 0)
+            var recvTimeout = timeval(tv_sec: HookServerSocket.recvTimeoutSeconds, tv_usec: 0)
+            _ = setsockopt(
+                clientFd, SOL_SOCKET, SO_RCVTIMEO, &recvTimeout,
+                socklen_t(MemoryLayout<timeval>.size)
+            )
             islandTrace("conn-accept", "fd=\(clientFd)")
             handleClient(fd: clientFd)
         }
@@ -166,19 +197,30 @@ final class HookServerSocket {
             let bufSize = 4096
             let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: bufSize)
             defer { buf.deallocate() }
-            while true {
+            // SO_RCVTIMEO makes a stalled read return EAGAIN, so the loop needs
+            // its own end: a client that dribbles bytes out must not occupy a
+            // worker forever.
+            let deadline = Date().addingTimeInterval(HookServerSocket.readBudgetSeconds)
+            var timedOut = false
+            readLoop: while true {
                 let n = recv(fd, buf, bufSize, 0)
-                if n > 0 {
-                    data.append(buf, count: n)
+                let err = errno
+                let expired = Date() >= deadline
+                switch HookServerSocket.readAction(n: n, err: err, expired: expired) {
+                case .accumulate(let count):
+                    data.append(buf, count: count)
                     // One action is allowed to dispatch before EOF: CodeArts'
                     // plugin cannot read our reply after it half-closes
                     // (measured 0–2 times in 10), so it is invited to keep the
                     // connection open. Every other action keeps the original
                     // contract — wait for EOF — because that is what the Swift
                     // helpers depend on.
-                    if HookServerSocket.hasCompletePermissionRequest(data) { break }
-                } else {
-                    break
+                    if HookServerSocket.hasCompletePermissionRequest(data) { break readLoop }
+                case .keepWaiting:
+                    continue readLoop
+                case .finished:
+                    timedOut = n < 0 && expired
+                    break readLoop
                 }
             }
 
@@ -188,7 +230,7 @@ final class HookServerSocket {
                 // lost CodeArts asks could only be inferred from the plugin's
                 // own log (AGENTS §7.1 item 28: an untraced handler is a
                 // diagnosis blind spot, not a absence of evidence).
-                islandTrace("conn-drop", "bytes=\(data.count) fd=\(fd)")
+                islandTrace("conn-drop", "bytes=\(data.count) fd=\(fd) readBudgetExhausted=\(timedOut)")
                 close(fd)
                 return
             }
@@ -256,6 +298,29 @@ final class HookServerSocket {
                 islandTrace("conn-handled", "action=\(action) fd=\(fd)")
             }
         }
+    }
+
+    /// What one `recv` result means for the read loop.
+    enum ReadAction: Equatable {
+        case accumulate(Int)
+        case keepWaiting
+        case finished
+    }
+
+    /// `n == 0` is the half-close the helpers really do send, and a hard error
+    /// is a peer that went away — both end the read. `EAGAIN` / `EWOULDBLOCK` /
+    /// `EINTR` means *nothing has arrived yet*, and must never be read as EOF:
+    /// that confusion closed connections with the payload still in flight and
+    /// cost 375 CodeArts permission asks their card (measured 2026-11-20 as
+    /// `conn-drop bytes=0`, reproduced with a raw-fd probe showing the accepted
+    /// fd inherits the listener's O_NONBLOCK). `expired` is the read budget, so
+    /// a peer that never writes is still dropped eventually.
+    static func readAction(n: Int, err: Int32, expired: Bool) -> ReadAction {
+        if n > 0 { return .accumulate(n) }
+        if n < 0, err == EAGAIN || err == EWOULDBLOCK || err == EINTR {
+            return expired ? .finished : .keepWaiting
+        }
+        return .finished
     }
 
     /// True when `data` already holds a `permission-ca` action line followed by

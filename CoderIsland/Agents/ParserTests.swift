@@ -626,6 +626,35 @@ enum ParserTests {
                     ) == nil
             },
             LogicTestCase(
+                "EAGAIN with budget left is not the end of the read",
+                note: "the bug that dropped 375 CodeArts asks: a non-blocking recv returned EAGAIN before the plugin's write landed, and the loop read it as EOF"
+            ) {
+                HookServerSocket.readAction(n: -1, err: Int32(EAGAIN), expired: false)
+                    == .keepWaiting
+                    && HookServerSocket.readAction(n: -1, err: Int32(EWOULDBLOCK), expired: false)
+                        == .keepWaiting
+            },
+            LogicTestCase(
+                "EAGAIN after the read budget ends the connection",
+                note: "a peer that connects and never writes must not pin a worker forever"
+            ) {
+                HookServerSocket.readAction(n: -1, err: Int32(EAGAIN), expired: true) == .finished
+            },
+            LogicTestCase(
+                "EOF and a hard error both end the read",
+                note: "n == 0 is the half-close the bash helpers really do send"
+            ) {
+                HookServerSocket.readAction(n: 0, err: 0, expired: false) == .finished
+                    && HookServerSocket.readAction(n: -1, err: Int32(ECONNRESET), expired: false)
+                        == .finished
+            },
+            LogicTestCase(
+                "Bytes received accumulate whatever the budget says",
+                note: "expired must not discard a chunk that just arrived"
+            ) {
+                HookServerSocket.readAction(n: 120, err: 0, expired: true) == .accumulate(120)
+            },
+            LogicTestCase(
                 "CodeBuddy PreToolUse payload alone yields a question card",
                 note: "measured 2026-10-21: tool_use_id + full questions array, so the transcript is no longer the source"
             ) {
