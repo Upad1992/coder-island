@@ -39,8 +39,9 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 
 | 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
-| 1 | **可行性实测**：插件在事件上下文里调 `ctx.client.question.reply` 到底能不能用 | `coder-island.ts`，加一条有界探测（`Promise.race` + `setTimeout`）+ 日志 | 不改主路径。item 20 的雷是"在 load 时 await ctx client 会永久挂起"，事件钩子里未测过；结论决定后面怎么做 |
-| 2 | 若可用：asked 时持一条**有界入站连接**，app 把点击结果写回，插件再调 `client.question.reply(requestID, {answers:[[label]]})` | 插件 + `HookServer` 新 action | 用户在 TUI 自己答时要靠 `question.replied` 放弃挂着的连接，否则竞态 |
+| 0 | **待用户肉眼验收**（本轮最后一改，视图层无测试）：问题卡挂起时该行右侧应是**橙色 `?` 脉冲**而非蓝色彗星，紧凑条应把这个会话显示为需要关注的那个 | `34eed55` | 没确认之前不要把批次 3 当作"批次 2 全部收口" |
+| 1 | **可行性实测（非破坏性）**：插件事件上下文里 await `ctx.client.question.list()` 到底能不能返回 | `coder-island.ts` 的 `event` 钩子，`question.asked` 分支后加一段 `Promise.race` + `setTimeout(3000)` + 一行 diag | **绝不调 reply/reject**——那会把用户真正的问题替他答掉。二进制确认有只读端点 `GET /question`（另有 `/question/{id}/reply`、`/question/{id}/reject`）。判据：diag 出现 `probe ok rows=N` = 可用；`probe timeout` = 撞上 item 20 的挂起，就地作答需要换设计（例如改由 `permission.ask` 那种被 await 的钩子承载） |
+| 2 | 若可用：asked 时持一条**有界入站连接**，app 把点击结果写回，插件再调 `client.question.reply(requestID, {answers:[[label]]})` | 插件 + `HookServer` 新 action | 用户在 TUI 自己答时要靠 `question.replied` 放弃挂着的连接，否则竞态；红线 4 靠"默认不答"保证 |
 | 3 | 若要支持自由文本答案：先量出 TUI 那条"Type your own answer"在内核里的形状 | 二进制 + 实测 | CodeArts 的选项只有 `{label}`，`multiSelect` 也无对应字段 |
 | 4 | 顺手观察：批次 1 的结构性遗留——accept 与 handler 共用一条串行队列（`HookServer.swift:21`），backlog 128 只是拉大窗口 | `HookServerSocket.swift` | 真会话若仍有 `-> ask` 残留再做 |
 | 5 | 验收通过后合并 stable + 打 tag | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
@@ -53,7 +54,10 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
   `POST /question/{requestID}/reply` 存在但 **TUI 模式无 TCP 监听**，外部打不进去
 - 插件 ctx keys 实测：`["client","project","worktree","directory","serverUrl","$"]`
 - CodeArts 二进制文本：`strings ~/.codeartsdoer/installers/bin/codearts > /tmp/codearts-strings.txt`
-  （683k 行；grep 用 `-oE ".{0,240}"` 开窗，整行是 minified 巨行，BSD grep 的 `{0,N}` 上限 255）
+  （683k 行；grep 用 `-oE ".{0,240}"` 开窗，整行是 minified 巨行，BSD grep 的 `{0,N}` 上限 255）。
+  **本轮导出的那份还在盘上**（34 MB，对应 26.11.11），二进制没升级就直接复用，别重导
+- 问题端点实测存在三个：`GET /question`（只读列表，探测用它）、`/question/{requestID}/reply`、
+  `/question/{requestID}/reject`
 
 ## 3. 新会话提示词（可直接粘贴）
 
