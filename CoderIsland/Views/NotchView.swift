@@ -194,14 +194,21 @@ struct IslandView: View {
             } else if let first = agentManager.sessions.first {
                 // Priority for what to surface in the compact bar:
                 // 1) session with a pending permission (hook-based)
-                // 2) session that's waiting (ask/permission via jsonl fallback)
-                // 3) first session
+                // 2) session with a pending question card (hook-based, e.g.
+                //    CodeArts, which has no transcript — the card is the only
+                //    proof anything is waiting on the user)
+                // 3) session that's waiting (ask/permission via jsonl fallback)
+                // 4) first session
                 let permSession = agentManager.sessions.first { s in
                     viewModel.pendingPermissions.contains { $0.sessionId == s.id }
                 }
+                let hookAskSession = agentManager.sessions.first { s in
+                    viewModel.pendingAsks.contains { $0.sessionId == s.id }
+                }
                 let askSession = agentManager.sessions.first(where: { $0.status == .waiting })
-                let displaySession = permSession ?? askSession ?? first
+                let displaySession = permSession ?? hookAskSession ?? askSession ?? first
                 let displayHasPermission = permSession != nil && displaySession.id == permSession?.id
+                let displayHasAsk = hookAskSession != nil && displaySession.id == hookAskSession?.id
 
                 // Sprite + status indicator — extracted so the subview can
                 // @ObservedObject the AgentSession directly. Without that,
@@ -214,7 +221,8 @@ struct IslandView: View {
                 // to .justFinished.
                 CompactSpriteAndIndicator(
                     session: displaySession,
-                    hasPendingPermission: displayHasPermission
+                    hasPendingPermission: displayHasPermission,
+                    hasPendingAsk: displayHasAsk
                 )
 
                 // Task name: only show on non-notch Macs. On notch Macs
@@ -1049,7 +1057,8 @@ struct SessionCard: View {
                 AgentRowView(
                     session: session,
                     hasAskCard: hasAttentionCard,
-                    hasPendingPermission: pendingPermission != nil
+                    hasPendingPermission: pendingPermission != nil,
+                    hasPendingAsk: hasAsk
                 )
                 .contentShape(Rectangle())
             }
@@ -1491,12 +1500,14 @@ struct PassthroughButtonStyle: ButtonStyle {
 struct CompactSpriteAndIndicator: View {
     @ObservedObject var session: AgentSession
     let hasPendingPermission: Bool
+    var hasPendingAsk: Bool = false
 
     var body: some View {
+        let needsAttention = hasPendingPermission || hasPendingAsk
         let isActive = session.status == .running
             || session.status == .waiting
-            || hasPendingPermission
-        let waitingColor: Color? = (session.status == .waiting || hasPendingPermission)
+            || needsAttention
+        let waitingColor: Color? = (session.status == .waiting || needsAttention)
             ? .orange
             : nil
 
@@ -1504,10 +1515,10 @@ struct CompactSpriteAndIndicator: View {
         // reads as attached to the sprite (flush), every other glyph
         // (! ? cursor blink) gets a small breathing gap so it doesn't
         // fuse into the character.
-        let indicatorPad: CGFloat = (session.status == .running && !hasPendingPermission) ? 0 : 3
+        let indicatorPad: CGFloat = (session.status == .running && !needsAttention) ? 0 : 3
         // Sprite pulses in sync with the indicator for waiting/permission
         // so the "look at me" signal reads at a glance.
-        let spritePulse = hasPendingPermission || session.status == .waiting
+        let spritePulse = needsAttention || session.status == .waiting
         HStack(spacing: 0) {
             ZStack {
                 switch session.agentType {
@@ -1543,10 +1554,11 @@ struct CompactSpriteAndIndicator: View {
             // resting" instead of looking empty next to the sprite.
             // Pass isDimmed so the idle/finished cursor blinks and
             // dims, matching the expanded-row behavior.
-            let dimmed = session.status.isDimmedInUI && !hasPendingPermission
+            let dimmed = session.status.isDimmedInUI && !needsAttention
             SessionStatusIndicator(
                 session: session,
                 hasPendingPermission: hasPendingPermission,
+                hasPendingAsk: hasPendingAsk,
                 isDimmed: dimmed
             )
             .padding(.leading, indicatorPad)

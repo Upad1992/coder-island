@@ -51,6 +51,13 @@
   `edit`（真问询）。「任务做完后又来一张卡」的困惑只剩 edit 这一张，且它需要人看。
 - **会话内「始终允许」后的白发卡未修**：内核把当次会话的 always 批准并入求值，但那部分不随
   钩子 input 下发，插件看不到。量小（ed_write/dotfile），先不动。
+- **一次问多个问题时仍是只读卡**（**用户 2026-11-20 深夜决定保持现状**）：卡片一次只收一个答案，而
+  CodeArts 的 `question.asked` 可以带若干问。作答路径只对「恰好一问且有 requestID」开启
+  （`questionAskMode`），其余退回批次 2 的通知 + 跳回。要改成逐问翻页或一次列完，先得重开这个决定，
+  不是实现疏漏。
+- **提问卡没有多选**：CodeArts 的载荷里根本没有 `multiSelect` 字段（实测 `options` 只有
+  `{label, description}`），所以「勾选后提交」这条动线在它这里无对应物。自由文本那条有，
+  走的是同一个 `answers` 形状。见 `docs/codearts-question-answer-entry.md` §3、`docs/adr/0019`。
 
 ## DuMate
 

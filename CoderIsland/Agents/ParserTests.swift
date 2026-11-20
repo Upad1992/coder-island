@@ -592,6 +592,99 @@ enum ParserTests {
                     )
             },
             LogicTestCase(
+                "Same request_key rebinds the card already on screen",
+                note: "the CodeArts plugin retries an ask whose connection died; one ask must stay one card"
+            ) {
+                HookServer.rebindTarget(
+                    forRequestKey: "92308-1700000000000-ab12cd34",
+                    in: [
+                        (id: "claude-card", dedupeKey: nil),
+                        (id: "codearts-card", dedupeKey: "92308-1700000000000-ab12cd34"),
+                    ]
+                ) == "codearts-card"
+            },
+            LogicTestCase(
+                "A different request_key is a new ask and draws its own card",
+                note: "two asks of one tool call must never collapse into one card"
+            ) {
+                HookServer.rebindTarget(
+                    forRequestKey: "92308-1700000009999-zz99yy88",
+                    in: [(id: "codearts-card", dedupeKey: "92308-1700000000000-ab12cd34")]
+                ) == nil
+            },
+            LogicTestCase(
+                "An empty or missing key never matches anything",
+                note: "Claude / CodeBuddy / Qoder and older plugins send no key — one connection, one card"
+            ) {
+                HookServer.rebindTarget(
+                    forRequestKey: "",
+                    in: [(id: "a", dedupeKey: nil), (id: "b", dedupeKey: "")]
+                ) == nil
+                    && HookServer.rebindTarget(
+                        forRequestKey: nil,
+                        in: [(id: "a", dedupeKey: nil), (id: "b", dedupeKey: "")]
+                    ) == nil
+            },
+            LogicTestCase(
+                "EAGAIN with budget left is not the end of the read",
+                note: "the bug that dropped 375 CodeArts asks: a non-blocking recv returned EAGAIN before the plugin's write landed, and the loop read it as EOF"
+            ) {
+                HookServerSocket.readAction(n: -1, err: Int32(EAGAIN), expired: false)
+                    == .keepWaiting
+                    && HookServerSocket.readAction(n: -1, err: Int32(EWOULDBLOCK), expired: false)
+                        == .keepWaiting
+            },
+            LogicTestCase(
+                "EAGAIN after the read budget ends the connection",
+                note: "a peer that connects and never writes must not pin a worker forever"
+            ) {
+                HookServerSocket.readAction(n: -1, err: Int32(EAGAIN), expired: true) == .finished
+            },
+            LogicTestCase(
+                "EOF and a hard error both end the read",
+                note: "n == 0 is the half-close the bash helpers really do send"
+            ) {
+                HookServerSocket.readAction(n: 0, err: 0, expired: false) == .finished
+                    && HookServerSocket.readAction(n: -1, err: Int32(ECONNRESET), expired: false)
+                        == .finished
+            },
+            LogicTestCase(
+                "Bytes received accumulate whatever the budget says",
+                note: "expired must not discard a chunk that just arrived"
+            ) {
+                HookServerSocket.readAction(n: 120, err: 0, expired: true) == .accumulate(120)
+            },
+            LogicTestCase(
+                "/new in the same process retires the previous session's row",
+                note: "three /new presses left four rows, one frozen at running (measured 2026-11-20)"
+            ) {
+                AgentManager.replacedCodeArtsSessionIds(
+                    incoming: "ses_b",
+                    pid: 15805,
+                    owned: [(id: "ses_a", pid: 15805), (id: "ses_c", pid: 15805)]
+                ) == ["ses_a", "ses_c"]
+            },
+            LogicTestCase(
+                "Another CodeArts process keeps its own row",
+                note: "two terminals, two CodeArts instances — each pid owns its row"
+            ) {
+                AgentManager.replacedCodeArtsSessionIds(
+                    incoming: "ses_b",
+                    pid: 15805,
+                    owned: [(id: "ses_other", pid: 92308)]
+                ).isEmpty
+            },
+            LogicTestCase(
+                "A heartbeat for the tracked session removes nothing",
+                note: "this runs on every announce; it must not drop the live row"
+            ) {
+                AgentManager.replacedCodeArtsSessionIds(
+                    incoming: "ses_a",
+                    pid: 15805,
+                    owned: [(id: "ses_a", pid: 15805)]
+                ).isEmpty
+            },
+            LogicTestCase(
                 "CodeBuddy PreToolUse payload alone yields a question card",
                 note: "measured 2026-10-21: tool_use_id + full questions array, so the transcript is no longer the source"
             ) {
@@ -612,6 +705,22 @@ enum ParserTests {
                     && fields.options.count == 2
                     && fields.options.first?.label == "选项一"
                     && !fields.multiSelect
+            },
+            LogicTestCase(
+                "CodeArts question shape parses without descriptions",
+                note: "drained from the 26.11.11 binary: options carry only {label}, so the card must not lose them"
+            ) {
+                let toolInput: [String: Any] = [
+                    "questions": [[
+                        "header": "方案",
+                        "question": "是否认可上述 3 批次方案？",
+                        "options": [["label": "y"], ["label": "n"]],
+                    ]]
+                ]
+                guard let fields = HookServer.questionFields(from: toolInput) else { return false }
+                return fields.options.count == 2
+                    && fields.options.map(\.label) == ["y", "n"]
+                    && fields.options.first?.description.isEmpty == true
             },
             LogicTestCase(
                 "Tool input without a questions array is not a card",
@@ -783,6 +892,65 @@ enum ParserTests {
                     sessionIdByPid: [900: "conv-old"]
                 )
                 return resolved == "conv-unknown"
+            },
+            LogicTestCase(
+                "CodeArts answers go back as an answers array, not a hook decision",
+                note: "the plugin POSTs this verbatim to /question/{id}/reply; the kernel wants a string array per question"
+            ) {
+                let json = HookServer.buildAskReplyBody(
+                    origin: .codeArts,
+                    originalToolInput: nil,
+                    answer: "选项A"
+                )
+                return json == #"{"answers":[["选项A"]]}"#
+            },
+            LogicTestCase(
+                "CodeArts never turns a blank pick into an answer",
+                note: "red line 4 — an ending without a decision must reach the kernel as nothing at all"
+            ) {
+                HookServer.buildAskReplyBody(origin: .codeArts, originalToolInput: nil, answer: "") == "{}"
+            },
+            LogicTestCase(
+                "Claude keeps its own hookSpecificOutput shape",
+                note: "the same call site serves both platforms, so the branch has to stay visible"
+            ) {
+                let input: [String: Any] = ["questions": [["question": "q"]]]
+                let json = HookServer.buildAskReplyBody(
+                    origin: .claude,
+                    originalToolInput: input,
+                    answer: "A"
+                )
+                return json.contains("hookSpecificOutput") && !json.contains(#""answers":[[""#)
+            },
+            LogicTestCase(
+                "× voids a CodeArts question and denies a Claude one",
+                note: "docs/card-actions.md — the same button means opposite things per platform"
+            ) {
+                HookServer.buildAskCancelBody(origin: .codeArts) == "{}"
+                    && HookServer.buildAskCancelBody(origin: .claude).contains("\"behavior\":\"deny\"")
+            },
+            LogicTestCase(
+                "question-ca dispatches before EOF like permission-ca",
+                note: "the plugin cannot read our reply after it half-closes, so both its actions are the early-dispatch pair"
+            ) {
+                let body = #"{"request_id":"que_1"}"#
+                let question = Data("question-ca 4711\n\(body)".utf8)
+                let permission = Data("permission-ca 4711\n\(body)".utf8)
+                return HookServerSocket.hasCompleteDecisionRequest(question)
+                    && HookServerSocket.hasCompleteDecisionRequest(permission)
+            },
+            LogicTestCase(
+                "every other action still waits for EOF, and a half body waits too",
+                note: "the Swift helpers rely on the original contract"
+            ) {
+                let event = Data("event-ca 4711\n{\"hook_event_name\":\"Stop\"}".utf8)
+                let noBody = Data("question-ca 4711\n".utf8)
+                let truncated = Data("question-ca 4711\n{\"request_id\":\"que".utf8)
+                let noNewline = Data("question-ca 4711".utf8)
+                return !HookServerSocket.hasCompleteDecisionRequest(event)
+                    && !HookServerSocket.hasCompleteDecisionRequest(noBody)
+                    && !HookServerSocket.hasCompleteDecisionRequest(truncated)
+                    && !HookServerSocket.hasCompleteDecisionRequest(noNewline)
             },
             LogicTestCase(
                 "Cancelling a question denies it instead of leaving it pending",

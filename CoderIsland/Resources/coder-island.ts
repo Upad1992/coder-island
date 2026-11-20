@@ -3,11 +3,14 @@
 // Installed at ~/.codeartsdoer/plugins/coder-island.ts. CodeArts is a fork of
 // opencode and loads external plugins from that directory at startup.
 //
-// The plugin does three things: announce the session so Coder Island can show
-// a row for it, relay "this turn ended", and suppress permission cards that
+// The plugin does four things: announce the session so Coder Island can show
+// a row for it, relay "this turn ended", suppress permission cards that
 // the kernel is about to allow on its own (see docs/codearts-card-volume.md —
 // measured 2026-11-20: the hook fires BEFORE the kernel evaluates its ruleset,
-// so every ruleset-allowed read/glob/… used to draw a no-op card).
+// so every ruleset-allowed read/glob/… used to draw a no-op card), and carry
+// the kernel's questions to the notch — answering one there is delivered back
+// through this process, because nothing else can reach it
+// (docs/codearts-question-answer-entry.md, docs/adr/0019).
 //
 // Hard rule (AGENTS.md §7.1 item 20): nothing here may await indefinitely.
 // `permission.ask` is awaited serially by the kernel, so a hung handler wedges
@@ -32,6 +35,13 @@ let directory = ""
 let lastAnnounceAt = 0
 let beats = 0
 
+/// TEMPORARY (same batch as the heartbeat diagnostics): a per-type tally of
+/// every bus event the kernel hands us, dumped once per heartbeat. The
+/// 2026-11-20 idle investigation could not tell from existing logs which
+/// event types still reach plugins in 26.11.11 — this answers it in one
+/// real session.
+const eventCounts: Record<string, number> = {}
+
 function diag(msg: string): void {
   try {
     appendFileSync(DIAG_LOG, `${new Date().toISOString()} ${msg}\n`)
@@ -47,6 +57,211 @@ function extractSessionId(properties: any): string | null {
   const info = properties.info
   if (info && typeof info.id === "string") return info.id
   return null
+}
+
+/// The status shape the kernel publishes on the bus. Extracted from the
+/// envelope `session.status` carries, so the translate + relay paths in the
+/// event hook can be exercised against fixtures without a kernel.
+function extractStatusType(properties: any): string | null {
+  const type = properties?.status?.type
+  return typeof type === "string" ? type : null
+}
+
+/// Decision core for the session.status → session.idle translation.
+/// Pure, so it can be fixture-tested like rulesetVerdict.
+///
+/// Measured 2026-11-20 (26.11.11 binary): the kernel cascades
+/// `session.idle` from `session.status {type:"idle"}` (`publish(Status)`
+/// then `if (n.type === "idle") publish(Idle)`), but that Idle event never
+/// reached the plugin — while Status itself does (28 busy relays/session,
+/// and busy is the other value of the same enum `["busy","idle"]`). When the
+/// plugin sees the tracked session's status go idle, the turn is over, and
+/// the translation below feeds the existing "Stop"/"session.idle" handling
+/// in AgentManager unchanged.
+function shouldRelayIdle(
+  trackedSessionId: string | null,
+  eventSessionId: string | null,
+  statusType: string | null
+): boolean {
+  return (
+    trackedSessionId !== null &&
+    eventSessionId === trackedSessionId &&
+    statusType === "idle"
+  )
+}
+
+/// Which session the plugin should follow, after one bus event.
+///
+/// Two kinds of new session arrive on the same process' bus and they must be
+/// treated oppositely:
+///   - a CHILD session, created by the kernel for background work. Drained
+///     from the 26.11.11 binary: `.create({parentID:"ses_silent",
+///     title:"Auto-Memory Extraction"})` and the same shape for
+///     "Auto-Dream Consolidation". It must never take over — that is
+///     AGENTS §7.1 item 26.
+///   - a TOP-LEVEL session, which in one running process means the user typed
+///     `/new`. Measured 2026-11-20: the plugin stayed locked to the pre-`/new`
+///     id, so every question, busy and idle of the live session was filtered
+///     out by the sessionID checks and the notch went deaf.
+/// So: re-bind on a parentless `session.created`, never on anything with a
+/// parent, and adopt whatever session is talking when nothing is tracked yet.
+///
+/// Pure, so the rule is fixture-tested without a kernel.
+function resolveSessionBinding(
+  tracked: string | null,
+  type: string,
+  properties: any
+): string | null {
+  const id = extractSessionId(properties)
+  if (!id) return tracked
+  const parentID = properties?.info?.parentID
+  if (typeof parentID === "string" && parentID.length > 0) return tracked
+  if (type === "session.created") return id
+  return tracked ?? id
+}
+
+/// What the app needs to draw or retire a question card, from one bus event.
+///
+/// CodeArts asks questions inside its own TUI and publishes them on the bus as
+/// `question.asked` / `.replied` / `.rejected` (measured 2026-11-20: 9 asked and
+/// 9 replied in one session, and the plugin relayed none of them — that is why
+/// an in-TUI question never reached the notch). Only this process can answer
+/// them: `ctx.serverUrl` opens no listener, so the answer goes out through
+/// `client._client.post` here and nowhere else (AGENTS §7.1 items 31–32).
+/// A single question is answerable from the card; anything wider degrades to
+/// notify + jump, the shape CodeBuddy questions use.
+///
+/// Pure, so the mapping is fixture-tested without a kernel. Child sessions
+/// share the bus (AGENTS §7.1 item 26), so a question from any session other
+/// than the tracked one relays nothing.
+function questionRelay(
+  trackedSessionId: string | null,
+  type: string,
+  properties: any
+): { hookEventName: string; toolUseId: string; questions: any[] } | null {
+  if (!trackedSessionId) return null
+  if (properties?.sessionID !== trackedSessionId) return null
+  switch (type) {
+    case "question.asked": {
+      const id = typeof properties?.id === "string" ? properties.id : ""
+      if (!id) return null
+      return {
+        hookEventName: "QuestionAsked",
+        toolUseId: id,
+        questions: Array.isArray(properties?.questions) ? properties.questions : [],
+      }
+    }
+    case "question.replied":
+    case "question.rejected": {
+      // The answered/rejected half names the request as `requestID`, not `id`.
+      const id = typeof properties?.requestID === "string" ? properties.requestID : ""
+      if (!id) return null
+      return {
+        hookEventName: type === "question.replied" ? "QuestionAnswered" : "QuestionRejected",
+        toolUseId: id,
+        questions: [],
+      }
+    }
+    default:
+      return null
+  }
+}
+
+/// How long the plugin holds a question card's connection open waiting for the
+/// notch. Chosen to exceed the app's own card TTL (default 120s, configurable up
+/// to 300s): the app always decides first — answer, void, or expire — and a
+/// click that arrived after we hung up would be silently lost. Waiting long is
+/// affordable because the kernel does not await this hook (that is why every
+/// relay here is fire-and-forget); the bound is what stops a dead app from
+/// leaking a socket (AGENTS §7.1 item 20).
+const QUESTION_WAIT_MS = 330000
+
+/// How long the POST that delivers the answer may take, bounded for the same
+/// reason as every other await in this plugin.
+const QUESTION_POST_TIMEOUT_MS = 5000
+
+/// What to do with one `question.asked`. Pure so the rule is fixture-tested
+/// without a kernel:
+///   "answer" — exactly one question and a request id: the card can collect a
+///              choice and the plugin can deliver it (docs/adr/0019).
+///   "notify" — several questions in one ask, or no id. The card answers one
+///              question at a time, so this stays the read-only notice + jump
+///              that batch 2 shipped.
+function questionAskMode(requestId: string, questions: any[]): "answer" | "notify" {
+  if (!requestId) return "notify"
+  return questions.length === 1 ? "answer" : "notify"
+}
+
+/// The `answers` payload to deliver, or null when nothing may be sent.
+///
+/// Strict on purpose: `{}` is what the app writes for **every** non-answer
+/// ending — void (`×`), TTL, notify disabled, an ask it could not parse — and
+/// "no decision" must never turn into an answer (AGENTS §6.4). The kernel also
+/// accepts nothing else; its own validation text is
+/// `answers must be strings, e.g. [["option1"]]`.
+function questionAnswersToPost(reply: any): string[][] | null {
+  const answers = reply?.answers
+  if (!Array.isArray(answers) || answers.length !== 1) return null
+  const picked = answers[0]
+  if (!Array.isArray(picked) || picked.length === 0) return null
+  if (!picked.every((one: any) => typeof one === "string" && one.length > 0)) return null
+  return [picked.slice()]
+}
+
+/// Deliver the answer through the call shape the kernel's own generated client
+/// uses. Measured 2026-11-20: `ctx.client` has no `question` namespace (AGENTS
+/// §7.1 item 31), but `client._client.post` reaches the route — and only from
+/// inside this process, since nothing listens on `ctx.serverUrl` (item 32).
+function postQuestionAnswer(
+  client: any,
+  requestID: string,
+  answers: string[][]
+): Promise<void> {
+  const started = Date.now()
+  if (typeof client?._client?.post !== "function") {
+    diag(`question.reply skipped no-post-method id=${requestID} answers=${answers.length}`)
+    return Promise.resolve()
+  }
+  let timer: any
+  const timedOut = { questionPostTimeout: true }
+  const bounded = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(timedOut), QUESTION_POST_TIMEOUT_MS)
+    if (typeof timer?.unref === "function") timer.unref()
+  })
+  return Promise.race([
+    Promise.resolve().then(() =>
+      client._client.post({
+        url: "/question/{requestID}/reply",
+        path: { requestID },
+        body: { answers },
+        headers: { "Content-Type": "application/json" },
+        query: { directory },
+      })
+    ),
+    bounded,
+  ])
+    .then((result: any) => {
+      const error = result?.error ?? result?.data?.error
+      diag(
+        `question.reply ok id=${requestID} in ${Date.now() - started}ms ` +
+          `answers=${JSON.stringify(answers)}` +
+          (error ? ` kernelError=${String(JSON.stringify(error)).slice(0, 300)}` : "")
+      )
+    })
+    .catch((e: any) => {
+      diag(
+        `question.reply ${e?.questionPostTimeout ? "timeout" : "threw"} ` +
+          `id=${requestID} in ${Date.now() - started}ms answers=${JSON.stringify(answers)}` +
+          (e?.questionPostTimeout ? "" : ` err=${String(e?.message ?? e).slice(0, 300)}`)
+      )
+    })
+    .finally(() => {
+      try {
+        clearTimeout(timer)
+      } catch {
+        // Already fired.
+      }
+    })
 }
 
 // Wire format is "<ACTION> <pid>\n<JSON payload>" followed by a half-close:
@@ -136,6 +351,24 @@ const REQUEST_RETRIES = 2
 /// then never fires `connect`.
 const HANDSHAKE_TIMEOUT_MS = 2000
 
+/// Retry policy for a round trip. Only an attempt that died in transport
+/// without a parsed reply may be repeated; a timeout is final (the server
+/// almost certainly holds the card and waits for the user), and a parsed body
+/// is an answer.
+///
+/// The rule used to be stricter — never retry once the write had flushed —
+/// because a retry could draw a second card. That is why 375 asks were
+/// abandoned on ECONNRESET/EPIPE on the way to a TUI prompt (measured
+/// 2026-11-20). `request_key` plus the app-side rebind makes the retry safe.
+function mayRetryRequest(o: {
+  value: any | null
+  retriable: boolean
+  attempt: number
+  maxRetries: number
+}): boolean {
+  return o.value === null && o.retriable && o.attempt < o.maxRetries
+}
+
 /// A round trip that must carry an answer back. Unlike `send`, this one cannot
 /// half-close: the server would have nobody left to reply to (measured — a
 /// Node client reads our reply 0–2 times in 10 after `end()`, while a Python
@@ -152,9 +385,8 @@ function request(
     let settled = false
     let buffer = ""
     let socket: ReturnType<typeof connect> | null = null
-    // Only a request that never left this process may be retried. Once the
-    // write has flushed, the server may already be holding a card for it, and
-    // a second attempt would either double the block or draw a second card.
+    // Whether the write reached the kernel buffer. Kept only for the retry
+    // log line: it says how far the attempt got, not whether it may repeat.
     let reachedServer = false
 
     const done = (value: any | null, detail: string, retriable = false) => {
@@ -167,9 +399,12 @@ function request(
       } catch {
         // Already gone.
       }
-      if (value === null && retriable && !reachedServer && attempt < REQUEST_RETRIES) {
+      if (mayRetryRequest({ value, retriable, attempt, maxRetries: REQUEST_RETRIES })) {
         const delay = RETRY_DELAY_MS[attempt] ?? 600
-        diag(`request ${action} retry ${attempt + 1} in ${delay}ms ${detail}`)
+        diag(
+          `request ${action} retry ${attempt + 1} in ${delay}ms ${detail}` +
+            ` wrote=${reachedServer} key=${String(payload["request_key"] ?? "")}`
+        )
         setTimeout(() => {
           void request(action, payload, timeoutMs, attempt + 1).then(resolve)
         }, delay)
@@ -316,8 +551,6 @@ function rulesetVerdict(
   return "allow"
 }
 
-diag(`eval pid=${process.pid}`)
-
 export default {
   id: "coder-island",
 
@@ -327,7 +560,10 @@ export default {
 
     const beat = setInterval(() => {
       beats += 1
-      diag(`beat ${beats} sessionId=${sessionId ?? "null"}`)
+      const tally = Object.entries(eventCounts)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(" ")
+      diag(`beat ${beats} sessionId=${sessionId ?? "null"} events=[${tally}]`)
       void announce(true)
     }, HEARTBEAT_MS)
     // A plugin must never be the reason the agent process stays alive.
@@ -344,13 +580,17 @@ export default {
           const type: string | undefined = envelope?.type
           if (!type) return
 
-          if (!sessionId) {
-            sessionId = extractSessionId(envelope?.properties)
-            if (sessionId) {
-              diag(`session resolved id=${sessionId} from=${type}`)
-              await announce(true)
-            }
-          } else {
+          eventCounts[type] = (eventCounts[type] ?? 0) + 1
+
+          const nextSession = resolveSessionBinding(sessionId, type, envelope?.properties)
+          if (nextSession && nextSession !== sessionId) {
+            diag(
+              `session ${sessionId ? "rebind" : "resolved"} ` +
+                `old=${sessionId ?? "null"} new=${nextSession} from=${type}`
+            )
+            sessionId = nextSession
+            await announce(true)
+          } else if (sessionId) {
             // Refresh on traffic as well as on the clock: if the timer is ever
             // throttled or dropped, ordinary events keep the row alive.
             await announce()
@@ -383,14 +623,80 @@ export default {
             // child sessions publish here too. The app maps it back to
             // `.running` without touching the subtitle (AgentManager).
             const eventSessionId = extractSessionId(envelope?.properties)
+            if (eventSessionId === sessionId) {
+              const statusType = extractStatusType(envelope?.properties)
+              if (statusType === "busy") {
+                await send("event-ca", {
+                  session_id: sessionId,
+                  hook_event_name: "session.status",
+                  tool_input: { status: "busy" },
+                })
+              }
+              // The idle half of the same signal is the turn end. The kernel
+              // cascades a separate `session.idle` event from this exact
+              // point (measured in the 26.11.11 binary), but that event
+              // stopped reaching plugins — the last one the app ever saw
+              // was 2026-11-05, across a binary upgrade, while busy keeps
+              // arriving. Translating here restores the end signal the row
+              // was stuck without: running rows never flipped back
+              // (2026-11-20, ses_e086). The app already handles
+              // `session.idle` ("Stop" case: .justFinished + sound +
+              // marker), so this is a drop-in replacement, and the same
+              // session filter keeps child sessions from ending the main
+              // row (an "Auto-Memory Extraction" child publishes idle too,
+              // AGENTS §7.1 item 26).
+              if (shouldRelayIdle(sessionId, eventSessionId, statusType)) {
+                await send("event-ca", {
+                  session_id: sessionId,
+                  hook_event_name: "session.idle",
+                })
+              }
+            }
+          }
+
+          // Questions are the other thing the kernel publishes that the notch
+          // never heard about. The kernel does not await this hook, so neither
+          // the relay nor a held question connection can stall CodeArts — but
+          // both stay bounded (AGENTS §7.1 item 20).
+          const relay = questionRelay(sessionId, type, envelope?.properties)
+          if (relay) {
             if (
-              eventSessionId === sessionId &&
-              envelope?.properties?.status?.type === "busy"
+              relay.hookEventName === "QuestionAsked" &&
+              questionAskMode(relay.toolUseId, relay.questions) === "answer"
             ) {
+              // One question with one id: `question-ca` draws the card and keeps
+              // this connection open until the notch decides. Nothing reaches the
+              // kernel unless the body carries answers — `×`, TTL, a disabled
+              // notify switch and an unparseable ask all answer `{}` (AGENTS
+              // §6.4), and the TUI keeps its own prompt in every one of those.
+              const reply = await request(
+                "question-ca",
+                {
+                  session_id: sessionId,
+                  request_id: relay.toolUseId,
+                  tool_input: { questions: relay.questions },
+                  cwd: directory,
+                },
+                QUESTION_WAIT_MS
+              )
+              const answers = questionAnswersToPost(reply)
+              if (!answers) {
+                diag(`question.hold -> nothing id=${relay.toolUseId}`)
+              } else {
+                await postQuestionAnswer(ctx?.client, relay.toolUseId, answers)
+              }
+            } else {
+              // Several questions in one ask, or no id: the card answers one
+              // question at a time, so this stays the read-only notify + jump
+              // batch 2 shipped. `send` is fire-and-forget, so a slow socket
+              // cannot wedge a question.
               await send("event-ca", {
                 session_id: sessionId,
-                hook_event_name: "session.status",
-                tool_input: { status: "busy" },
+                hook_event_name: relay.hookEventName,
+                tool_use_id: relay.toolUseId,
+                ...(relay.questions.length > 0
+                  ? { tool_input: { questions: relay.questions } }
+                  : {}),
               })
             }
           }
@@ -438,10 +744,17 @@ export default {
               }`
             )
           }
+          // One key per ask, stable across the retries inside `request`, so
+          // the app can tell a retry from a second question and rebind the
+          // card it already drew instead of drawing another one.
+          const requestKey = `${process.pid}-${started}-${Math.random()
+            .toString(36)
+            .slice(2, 10)}`
           const reply = await request(
             "permission-ca",
             {
               session_id: sessionId ?? input?.sessionID ?? "",
+              request_key: requestKey,
               tool: typeof input?.tool === "string" ? input.tool : (input?.tool?.name ?? ""),
               permission: input?.permission ?? "",
               patterns: Array.isArray(input?.patterns) ? input.patterns : [],
@@ -464,4 +777,15 @@ export default {
 /// docs/codearts-investigation.md §3), so this never reaches the kernel. It
 /// exists so the verdict logic can be exercised against measured fixtures
 /// without standing up a kernel (bun test file, docs/codearts-card-volume.md).
-export const __test = { RULESET_DECIDED_PERMISSIONS, globToRegExp, rulesetVerdict }
+export const __test = {
+  RULESET_DECIDED_PERMISSIONS,
+  globToRegExp,
+  rulesetVerdict,
+  extractStatusType,
+  shouldRelayIdle,
+  mayRetryRequest,
+  questionRelay,
+  questionAskMode,
+  questionAnswersToPost,
+  resolveSessionBinding,
+}
