@@ -5,14 +5,21 @@ struct AgentRowView: View {
     @ObservedObject var session: AgentSession
     var hasAskCard: Bool = false
     var hasPendingPermission: Bool = false
+    /// A question card is on screen for this session. The status itself stays
+    /// `.running` because the CLI is mid-turn and blocked on the user — for
+    /// platforms with a transcript the parser reports `.waiting`, but CodeArts
+    /// has none, so the card is the only proof anything is pending.
+    var hasPendingAsk: Bool = false
     @State private var isHovered = false
 
+    private var needsAttention: Bool { hasPendingPermission || hasPendingAsk }
+
     private var isActive: Bool {
-        session.status.isActive || hasPendingPermission
+        session.status.isActive || needsAttention
     }
 
     private var isDimmed: Bool {
-        session.status.isDimmedInUI && !hasPendingPermission
+        session.status.isDimmedInUI && !needsAttention
     }
 
     var body: some View {
@@ -128,6 +135,7 @@ struct AgentRowView: View {
         SessionStatusIndicator(
             session: session,
             hasPendingPermission: hasPendingPermission,
+            hasPendingAsk: hasPendingAsk,
             isDimmed: isDimmed
         )
     }
@@ -234,11 +242,17 @@ struct AgentRowView: View {
 struct SessionStatusIndicator: View {
     @ObservedObject var session: AgentSession
     let hasPendingPermission: Bool
+    var hasPendingAsk: Bool = false
     var isDimmed: Bool = false
+
+    /// Something on screen is waiting for the user. The running animation must
+    /// stop for this, or the row reads as "still working" while the agent is
+    /// actually blocked on a question nobody has been told about.
+    private var needsAttention: Bool { hasPendingPermission || hasPendingAsk }
 
     var body: some View {
         let color = indicatorColor
-        let isRunning = session.status == .running && !hasPendingPermission
+        let isRunning = session.status == .running && !needsAttention
         // Wrap in Group + explicit .id so SwiftUI fully tears down the
         // previous branch (e.g. CometTrail's Timer-driven Canvas) when
         // status flips. Without this, we've observed CometTrail pixels
@@ -248,7 +262,7 @@ struct SessionStatusIndicator: View {
         // decoration. The idle cursor ▌▌ has its own hard-blink driven
         // by `isDimmed`, and running uses CometTrail — so pulse is
         // exclusive to the attention states.
-        let shouldPulse = hasPendingPermission
+        let shouldPulse = needsAttention
             || session.status == .waiting
             || session.status == .error
             || session.status == .justFinished
@@ -279,11 +293,12 @@ struct SessionStatusIndicator: View {
     /// the old view when the path changes (running → idle, etc.).
     private var viewIdentity: String {
         if hasPendingPermission { return "perm" }
+        if hasPendingAsk { return "ask" }
         return "\(session.status.rawValue)-\(isDimmed ? 1 : 0)"
     }
 
     private var indicatorColor: Color {
-        if hasPendingPermission || session.status == .waiting {
+        if needsAttention || session.status == .waiting {
             return .orange
         }
         if session.status == .running {
@@ -313,6 +328,12 @@ struct SessionStatusIndicator: View {
     private var pixels: [(Int, Int)] {
         if hasPendingPermission {
             return [(1,0),(1,1),(1,2),(1,3),(1,5)] // !
+        }
+        if hasPendingAsk {
+            // The same ? the transcript-driven `.waiting` row already uses, so
+            // "a question is pending" looks identical whichever platform told
+            // us and whether the state came from a parser or from the card.
+            return [(1,0),(2,0),(3,1),(2,2),(1,3),(1,5)] // ?
         }
         switch session.status {
         case .running:
