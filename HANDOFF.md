@@ -19,6 +19,8 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
   注释标签 `v0.14-codearts-answer` 指向它。合并是在 stable 自己的 worktree
   `~/Workspace/IndependentProject/coder-island/` 里做的（那边只有未跟踪的 `.codeartsdoer/`，没被碰）。
   **没有 push**：`stable` 没有上游，`origin` = 用户 fork，是否推由用户决定。
+  记下这段合并实况的提交本身后来 cherry-pick 进了 stable（`802f9f6` → stable 上的 `677d387`），
+  所以两边交接文件说的是同一件事；标签仍停在合并提交上，纯文档不进发布标签。
 - 任务来源【用户报】：CodeArts 在 TUI 内弹提问（图1）或权限问询（图2）时 Island 不弹卡、行停 running，
   只有少数情况弹卡（图3）。批准分 3 批按序执行：① 权限卡投递可靠性 ② 问题转成卡片 ③ 问题就地作答。
 - **批次 1 已验收**（A/B 各 200 次「connect→0–80ms 随机间隔→写」：修复前 `1 acked / 198 EPIPE /
@@ -104,9 +106,9 @@ CodeArts 通知卡这条线已经整段收口：三批全部真会话实测通�
 批次 2 问题卡 relay 与 /new 会话跟随（item 30 + ADR 0018），批次 3 就地作答（item 31/32 + ADR 0019：
 插件 ctx 没有 client.question，改用 client._client；点选项 12ms、自由文本 9ms 实测过，× 只作废不 POST）。
 多问题一次问完保持只读 + 跳回是用户决定，不是待修项（docs/known-gaps.md）。
-注意：记下"已合并已打 tag"的这次 HANDOFF 提交留在 fix/codearts-task-card-stuck-running 上，
-stable 里那份 HANDOFF 停在合并前一刻（写着"下一步=合并"）——以 stable 起步的会话读到这里就该知道那步已经做完，
-不要重做合并或再打一次 tag。push 归用户（stable 目前没有上游）。
+注意：合并与标签的实况写在 §1 与 §2 步骤 5，两边都有（fix 分支上是 `802f9f6`，cherry-pick 到
+stable 后是 `677d387`）。**不要重做合并，也不要再打一次 tag**：`v0.14-codearts-answer` 指向合并提交
+`76c158b`，它后面的纯文档提交不属于这个发布标签，这是有意的。push 归用户（stable 目前没有上游）。
 如果要开新战场，从 SRS.md §13 的待办或 docs/known-gaps.md 里挑，别顺手改 §2 第 4 行那条可选观察
 （accept 与 handler 共用串行队列）——它只在真会话又出现 `-> ask` 残留时才值得动。
 ```
