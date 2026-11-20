@@ -259,6 +259,18 @@ Do NOT test: UI views, AppleScript jump, window layer.
     诊断盲区教训：插件的 event 钩子当时**不记录收到的事件类型**，排查只能靠 send 行间接
     推断——普查计数（heartbeat `events=[type=N…]`）就是为堵这个盲区加的。
 
+29. **hook.sock 的 accepted fd 会继承 listen fd 的 `O_NONBLOCK`，`EAGAIN` 不是 EOF**（实测 2026-11-20）：
+    `HookServerSocket.start()` 为了能循环 drain accept 给 listen fd 设非阻塞，macOS 把这个状态标志传给
+    每个 accepted fd；读循环 `if n > 0 {…} else { break }` 于是把"数据还没到"（`recv` 返回 -1/EAGAIN）
+    读成"客户端写完关闭了"，带着未送达的 payload 关掉连接 → 客户端收到 ECONNRESET/EPIPE。A/B 各 200 次
+    「connect→0–80ms 随机间隔→写」：修复前 `1 acked / 198 EPIPE / conn-drop 201`，修复后 `200 acked /
+    conn-drop 0`。只有 CodeArts 插件中招，因为 Bun 在 `connect` 回调里晚一拍才写；bash helper 在 app
+    被调度前已写完，所以这个竞态藏了多年。
+    *Rule*：任何在此读循环新增的动作都必须走 `readAction(n:err:expired:)` 判定（ParserTests 锁死）；
+    不要为了"看起来更快"把 accepted fd 改回非阻塞。另外：静默 close 的分支必须留 `conn-drop` trace——
+    这条 trace 就是本轮定位手段（同 item 28 的盲区教训）。修复与备选见 `docs/adr/0017`、
+    `docs/codearts-card-delivery.md`；重跑 `uv run scripts/hook-transport-bench.py 200`。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
