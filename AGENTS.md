@@ -284,6 +284,15 @@ Do NOT test: UI views, AppleScript jump, window layer.
     （实测 3 次 `/new` 留下 4 条行）。注册表因此按 pid 收敛（`replacedCodeArtsSessionIds`）。
     全过程见 `docs/codearts-question-cards.md`、决策见 `docs/adr/0018`。
 
+31. **CodeArts 26.11.11 交给插件的 `ctx.client` 没有 `question` 命名空间**（实测 2026-11-20，
+    ses_e079c304 / pid 71374）：`question.asked` 时 `typeof ctx.client === "object"` 而
+    `ctx.client.question === undefined`，所以"就地作答"不能按二进制的 SDK 类型声明直接写
+    `client.question.reply(...)`——那条路在插件 ctx 里根本不存在（二进制里的 `question.list` 是内核
+    自己 HTTP 路由的 operationId，不是插件拿到的 client）。同轮 relay 链路正常
+    （asked=1、replied=1、`send event-ca -> ok acked`），可排除"事件没到"。
+    *Rule*：设计插件侧调用前先 `Object.keys` 把 ctx 表面打一行 diag，别照 SDK 声明或文档写代码；
+    第 2 轮探测（`9504ac6`）就是先打 `clientKeys/coreKeys/via/serverUrl` 再决定只读入口。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
