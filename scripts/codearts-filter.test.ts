@@ -17,6 +17,7 @@ const {
   rulesetVerdict,
   extractStatusType,
   shouldRelayIdle,
+  mayRetryRequest,
 } = __test
 
 const G = [
@@ -178,6 +179,40 @@ expect(
 expect(
   "status event without sessionID → no relay",
   shouldRelayIdle("ses_main", null, "idle"),
+  false
+)
+
+// ── the retry policy behind the lost permission cards (2026-11-20) ─────────
+//
+// 375 asks died in transport — ECONNRESET / EPIPE from the accept queue
+// filling while the serial hook queue lagged — and fell back to the CLI's own
+// prompt, because the old rule refused to retry once the write had flushed.
+// `request_key` plus the app-side rebind is what makes retrying safe, so
+// these pin the new policy rather than the accident that made it survivable.
+
+// A connection that died mid-flight is retried, whether or not the write got
+// out: the app dedupes by key, so a retry rebinds the card it already drew.
+expect(
+  "transport death retries",
+  mayRetryRequest({ value: null, retriable: true, attempt: 0, maxRetries: 2 }),
+  true
+)
+expect(
+  "last attempt gives up",
+  mayRetryRequest({ value: null, retriable: true, attempt: 2, maxRetries: 2 }),
+  false
+)
+// A timeout is final: the server almost certainly holds the card and waits for
+// the user. Retrying here doubled a 100s stall into 200s (measured 2026-10-22).
+expect(
+  "timeout is final",
+  mayRetryRequest({ value: null, retriable: false, attempt: 0, maxRetries: 2 }),
+  false
+)
+// An answer parsed off the wire is an answer, not a transport failure.
+expect(
+  "reply is final",
+  mayRetryRequest({ value: { status: "allow" }, retriable: true, attempt: 0, maxRetries: 2 }),
   false
 )
 

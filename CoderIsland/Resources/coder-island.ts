@@ -174,6 +174,24 @@ const REQUEST_RETRIES = 2
 /// then never fires `connect`.
 const HANDSHAKE_TIMEOUT_MS = 2000
 
+/// Retry policy for a round trip. Only an attempt that died in transport
+/// without a parsed reply may be repeated; a timeout is final (the server
+/// almost certainly holds the card and waits for the user), and a parsed body
+/// is an answer.
+///
+/// The rule used to be stricter — never retry once the write had flushed —
+/// because a retry could draw a second card. That is why 375 asks were
+/// abandoned on ECONNRESET/EPIPE on the way to a TUI prompt (measured
+/// 2026-11-20). `request_key` plus the app-side rebind makes the retry safe.
+function mayRetryRequest(o: {
+  value: any | null
+  retriable: boolean
+  attempt: number
+  maxRetries: number
+}): boolean {
+  return o.value === null && o.retriable && o.attempt < o.maxRetries
+}
+
 /// A round trip that must carry an answer back. Unlike `send`, this one cannot
 /// half-close: the server would have nobody left to reply to (measured — a
 /// Node client reads our reply 0–2 times in 10 after `end()`, while a Python
@@ -190,9 +208,8 @@ function request(
     let settled = false
     let buffer = ""
     let socket: ReturnType<typeof connect> | null = null
-    // Only a request that never left this process may be retried. Once the
-    // write has flushed, the server may already be holding a card for it, and
-    // a second attempt would either double the block or draw a second card.
+    // Whether the write reached the kernel buffer. Kept only for the retry
+    // log line: it says how far the attempt got, not whether it may repeat.
     let reachedServer = false
 
     const done = (value: any | null, detail: string, retriable = false) => {
@@ -205,9 +222,12 @@ function request(
       } catch {
         // Already gone.
       }
-      if (value === null && retriable && !reachedServer && attempt < REQUEST_RETRIES) {
+      if (mayRetryRequest({ value, retriable, attempt, maxRetries: REQUEST_RETRIES })) {
         const delay = RETRY_DELAY_MS[attempt] ?? 600
-        diag(`request ${action} retry ${attempt + 1} in ${delay}ms ${detail}`)
+        diag(
+          `request ${action} retry ${attempt + 1} in ${delay}ms ${detail}` +
+            ` wrote=${reachedServer} key=${String(payload["request_key"] ?? "")}`
+        )
         setTimeout(() => {
           void request(action, payload, timeoutMs, attempt + 1).then(resolve)
         }, delay)
@@ -498,10 +518,17 @@ export default {
               }`
             )
           }
+          // One key per ask, stable across the retries inside `request`, so
+          // the app can tell a retry from a second question and rebind the
+          // card it already drew instead of drawing another one.
+          const requestKey = `${process.pid}-${started}-${Math.random()
+            .toString(36)
+            .slice(2, 10)}`
           const reply = await request(
             "permission-ca",
             {
               session_id: sessionId ?? input?.sessionID ?? "",
+              request_key: requestKey,
               tool: typeof input?.tool === "string" ? input.tool : (input?.tool?.name ?? ""),
               permission: input?.permission ?? "",
               patterns: Array.isArray(input?.patterns) ? input.patterns : [],
@@ -530,4 +557,5 @@ export const __test = {
   rulesetVerdict,
   extractStatusType,
   shouldRelayIdle,
+  mayRetryRequest,
 }

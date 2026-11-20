@@ -249,6 +249,27 @@ class HookServer {
                 ? (permission.isEmpty ? "CodeArts" : permission)
                 : rawTool
             let patterns = (json["patterns"] as? [String]) ?? []
+            let requestKey = (json["request_key"] as? String) ?? ""
+            // A retry of an ask already on screen re-points that card at this
+            // connection instead of drawing a second one.
+            if let existingId = HookServer.rebindTarget(
+                forRequestKey: requestKey,
+                in: pendingRequests.map { (id: $0.key, dedupeKey: $0.value.dedupeKey) }
+            ) {
+                // Close the connection the plugin already abandoned: its fd
+                // would otherwise sit open against a card nobody answers twice.
+                pendingRequests[existingId]?.reply(Data("{}".utf8))
+                pendingRequests[existingId]?.reply = reply
+                pendingRequests[existingId]?.peer = peer
+                HookServer.traceEventIngress(
+                    eventName: "PermissionRequestRebind",
+                    sessionId: sessionId,
+                    agentId: nil,
+                    toolName: toolName,
+                    pid: hookPid
+                )
+                return
+            }
             HookServer.traceEventIngress(
                 eventName: "PermissionRequest",
                 sessionId: sessionId,
@@ -276,7 +297,8 @@ class HookServer {
                 sessionId: sessionId,
                 origin: .codeArts,
                 toolUseId: nil,
-                peer: peer
+                peer: peer,
+                dedupeKey: requestKey.isEmpty ? nil : requestKey
             )
             DispatchQueue.main.async {
                 self.onPermissionRequest?(request)
@@ -580,6 +602,22 @@ class HookServer {
         guard let eventId = eventToolUseId, !eventId.isEmpty,
               let pendingId = pendingToolUseId, !pendingId.isEmpty else { return false }
         return eventId == pendingId
+    }
+
+    /// The card a CodeArts retry belongs to, or nil when it is a new ask.
+    ///
+    /// The plugin re-sends an ask whose connection died before any reply
+    /// arrived, and both attempts carry the same `request_key`. Without this
+    /// match the retry draws a second card for one decision, and answering
+    /// either leaves the other hanging until TTL. An empty or missing key
+    /// never matches, so every other platform — and every ask from an older
+    /// plugin — keeps the one-connection-one-card behaviour.
+    static func rebindTarget(
+        forRequestKey key: String?,
+        in entries: [(id: String, dedupeKey: String?)]
+    ) -> String? {
+        guard let key, !key.isEmpty else { return nil }
+        return entries.first { $0.dedupeKey == key }?.id
     }
 
     /// The fields a question card needs. Both sources of a question carry them
@@ -1378,7 +1416,8 @@ private struct PendingRequest {
     /// Closure that writes a response body back to the waiting helper
     /// binary (via the UDS connection) and closes the fd. Fires at most
     /// once; safe to call from the HookServer queue or the expiry sweeper.
-    let reply: (Data) -> Void
+    /// Mutable because a CodeArts retry re-points it at its own connection.
+    var reply: (Data) -> Void
     let type: RequestType
     /// For permission requests, the suggestion payload we received — needed to
     /// build `updatedPermissions` when the user picks "allow and don't ask again".
@@ -1402,8 +1441,13 @@ private struct PendingRequest {
     /// can only end by TTL or by the asker disappearing.
     let toolUseId: String?
     /// The process waiting for our reply. "Still alive" is what makes the
-    /// request answerable at all.
-    let peer: HookServerSocket.Peer
+    /// request answerable at all. Mutable for the same reason as `reply`: a
+    /// retry re-points the card at the connection that is really waiting.
+    var peer: HookServerSocket.Peer
+    /// Set only by the CodeArts plugin, which re-sends an ask it got no reply
+    /// for. Two connections carrying the same key are the same ask, so the
+    /// second one must rebind rather than draw a second card.
+    var dedupeKey: String? = nil
 }
 
 private enum RequestType {

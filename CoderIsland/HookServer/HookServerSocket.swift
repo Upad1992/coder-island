@@ -108,7 +108,12 @@ final class HookServerSocket {
         // Restrict to owner only so no other local user can connect.
         chmod(path, 0o600)
 
-        guard Darwin.listen(fd, 16) == 0 else {
+        // Backlog 128, not 16. Accept and handler share one serial queue, so a
+        // queue that lags for a second fills the kernel accept queue and macOS
+        // answers the next `connect()` with ECONNRESET / ECONNREFUSED. Measured
+        // 2026-11-20: that is how ~375 CodeArts permission asks died in
+        // transport and fell back to the CLI's own prompt instead of a card.
+        guard Darwin.listen(fd, 128) == 0 else {
             let err = errno
             close(fd)
             unlink(path)
@@ -178,6 +183,12 @@ final class HookServerSocket {
             }
 
             guard let newlineIdx = data.firstIndex(of: 0x0A) else {
+                // A connection we accepted but never turned into an action
+                // line. This path used to be silent, which is exactly why the
+                // lost CodeArts asks could only be inferred from the plugin's
+                // own log (AGENTS §7.1 item 28: an untraced handler is a
+                // diagnosis blind spot, not a absence of evidence).
+                islandTrace("conn-drop", "bytes=\(data.count) fd=\(fd)")
                 close(fd)
                 return
             }

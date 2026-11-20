@@ -592,6 +592,40 @@ enum ParserTests {
                     )
             },
             LogicTestCase(
+                "Same request_key rebinds the card already on screen",
+                note: "the CodeArts plugin retries an ask whose connection died; one ask must stay one card"
+            ) {
+                HookServer.rebindTarget(
+                    forRequestKey: "92308-1700000000000-ab12cd34",
+                    in: [
+                        (id: "claude-card", dedupeKey: nil),
+                        (id: "codearts-card", dedupeKey: "92308-1700000000000-ab12cd34"),
+                    ]
+                ) == "codearts-card"
+            },
+            LogicTestCase(
+                "A different request_key is a new ask and draws its own card",
+                note: "two asks of one tool call must never collapse into one card"
+            ) {
+                HookServer.rebindTarget(
+                    forRequestKey: "92308-1700000009999-zz99yy88",
+                    in: [(id: "codearts-card", dedupeKey: "92308-1700000000000-ab12cd34")]
+                ) == nil
+            },
+            LogicTestCase(
+                "An empty or missing key never matches anything",
+                note: "Claude / CodeBuddy / Qoder and older plugins send no key — one connection, one card"
+            ) {
+                HookServer.rebindTarget(
+                    forRequestKey: "",
+                    in: [(id: "a", dedupeKey: nil), (id: "b", dedupeKey: "")]
+                ) == nil
+                    && HookServer.rebindTarget(
+                        forRequestKey: nil,
+                        in: [(id: "a", dedupeKey: nil), (id: "b", dedupeKey: "")]
+                    ) == nil
+            },
+            LogicTestCase(
                 "CodeBuddy PreToolUse payload alone yields a question card",
                 note: "measured 2026-10-21: tool_use_id + full questions array, so the transcript is no longer the source"
             ) {
