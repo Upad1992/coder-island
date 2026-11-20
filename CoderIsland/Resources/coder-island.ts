@@ -164,14 +164,18 @@ function questionRelay(
   }
 }
 
-/// TEMPORARY (batch 3 feasibility probe, HANDOFF.md §2 step 1): can the
-/// in-process client answer a call at all while a question is pending?
+/// TEMPORARY (batch 3 feasibility probe, HANDOFF.md §2 step 1): where, in this
+/// process, does a pending question become answerable at all?
 ///
-/// Answering from the notch needs `client.question.reply`, which only exists
-/// inside the agent process (the TUI opens no TCP listener). Before designing
-/// around it, measure the read-only half: `client.question.list()` maps to
-/// `GET /question`, which changes nothing. `reply`/`reject` are never touched —
-/// calling them would answer the user's real question for them (AGENTS §6.4).
+/// Round 1 measured `no-list` (2026-11-20, ses_e079c304, pid 71374): `ctx.client`
+/// is an object but `ctx.client.question` is `undefined` — the question namespace
+/// the binary declares is not on the client handed to plugins. So round 2 first
+/// logs the surface it actually gets, then reads the pending questions through
+/// whichever generic request method is there — the same
+/// `_client.get({url:"/question"})` the kernel's own route uses internally.
+///
+/// Read-only, and `reply`/`reject` are never touched: calling them would answer
+/// the user's real question for them (AGENTS §6.4).
 ///
 /// AGENTS §7.1 item 20 is why the timeout is not optional: an await on a ctx
 /// client API can hang forever instead of rejecting, and a bare hang would
@@ -180,20 +184,48 @@ function questionRelay(
 const QUESTION_PROBE_TIMEOUT_MS = 3000
 let questionProbeDone = false
 
-function probeQuestionApi(client: any, pendingRequestId: string): void {
+function probeKeyList(target: any): string {
+  try {
+    return JSON.stringify(Object.keys(target ?? {}))
+  } catch (e: any) {
+    return `threw ${String(e?.message ?? e).slice(0, 80)}`
+  }
+}
+
+function probeQuestionApi(client: any, pendingRequestId: string, serverUrl: any): void {
   if (questionProbeDone) return
   questionProbeDone = true
-  const started = Date.now()
-  const where = `pending=${pendingRequestId} hasClient=${typeof client} ` +
-    `hasQuestion=${typeof client?.question} hasList=${typeof client?.question?.list}`
 
-  if (typeof client?.question?.list !== "function") {
-    // A missing method is a conclusive negative — racing it would resolve with
-    // `undefined` and read as "ok, 0 rows".
-    diag(`question.probe no-list ${where}`)
+  const core = client?._client
+  const via =
+    typeof client?.question?.list === "function"
+      ? "question.list"
+      : typeof core?.get === "function"
+        ? "_client.get"
+        : typeof client?.get === "function"
+          ? "client.get"
+          : "none"
+  diag(
+    `question.probe2 surface pending=${pendingRequestId} via=${via} ` +
+      `serverUrl=${typeof serverUrl === "string" ? serverUrl : String(serverUrl)} ` +
+      `clientKeys=${probeKeyList(client)} coreKeys=${probeKeyList(core)}`
+  )
+
+  // The read-only half, through whatever call shape this client actually has.
+  const call =
+    via === "question.list"
+      ? () => client.question.list()
+      : via === "_client.get"
+        ? () => core.get({ url: "/question", query: { directory } })
+        : via === "client.get"
+          ? () => client.get({ url: "/question", query: { directory } })
+          : undefined
+  if (!call) {
+    diag(`question.probe2 get skipped no-request-method clientKeys=${probeKeyList(client)}`)
     return
   }
 
+  const started = Date.now()
   let timer: any
   const timedOut = { probeTimeout: true }
   const bounded = new Promise<never>((_, reject) => {
@@ -201,26 +233,29 @@ function probeQuestionApi(client: any, pendingRequestId: string): void {
     if (typeof timer?.unref === "function") timer.unref()
   })
 
-  Promise.race([
-    Promise.resolve().then(() => client.question.list()),
-    bounded,
-  ])
-    .then((rows: any) => {
-      const list = Array.isArray(rows) ? rows : []
+  Promise.race([Promise.resolve().then(call), bounded])
+    .then((result: any) => {
+      // The SDK wrappers differ on whether the payload is the array itself or
+      // sits under `.data`; log the count and the raw head either way.
+      const list = Array.isArray(result)
+        ? result
+        : Array.isArray(result?.data)
+          ? result.data
+          : []
       const inList = list.some(
         (row: any) => row?.id === pendingRequestId || row?.requestID === pendingRequestId
       )
       diag(
-        `question.probe ok rows=${list.length} pendingInList=${inList} ` +
-          `in ${Date.now() - started}ms ${where} ` +
-          `first=${JSON.stringify(list[0] ?? rows).slice(0, 600)}`
+        `question.probe2 get ok rows=${list.length} pendingInList=${inList} ` +
+          `in ${Date.now() - started}ms via=${via} ` +
+          `raw=${String(JSON.stringify(result)).slice(0, 700)}`
       )
     })
     .catch((e: any) => {
       diag(
-        `question.probe ${e?.probeTimeout ? "timeout" : "threw"} ` +
-          `in ${Date.now() - started}ms ${where}` +
-          (e?.probeTimeout ? "" : ` err=${String(e?.message ?? e).slice(0, 200)}`)
+        `question.probe2 get ${e?.probeTimeout ? "timeout" : "threw"} ` +
+          `in ${Date.now() - started}ms via=${via}` +
+          (e?.probeTimeout ? "" : ` err=${String(e?.message ?? e).slice(0, 300)}`)
       )
     })
     .finally(() => {
@@ -640,7 +675,7 @@ export default {
             // question is still pending. Not awaited: the kernel does not wait
             // on this hook, and the probe is already bounded by its own timer.
             if (relay.hookEventName === "QuestionAsked") {
-              probeQuestionApi(ctx?.client, relay.toolUseId)
+              probeQuestionApi(ctx?.client, relay.toolUseId, ctx?.serverUrl)
             }
           }
         } catch (e: any) {
