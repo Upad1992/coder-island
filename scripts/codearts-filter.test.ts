@@ -12,7 +12,12 @@
 //   DENY = the sensitive-file rules baked into the binary
 import { __test } from "../CoderIsland/Resources/coder-island.ts"
 
-const { RULESET_DECIDED_PERMISSIONS, rulesetVerdict } = __test
+const {
+  RULESET_DECIDED_PERMISSIONS,
+  rulesetVerdict,
+  extractStatusType,
+  shouldRelayIdle,
+} = __test
 
 const G = [
   { permission: "bash", pattern: "echo *", action: "allow" },
@@ -119,6 +124,62 @@ if (Date.now() - started > 1000) {
 } else {
   console.log("ok   handler skip returned without a round trip")
 }
+
+// ── session.status → session.idle translation (2026-11-20 fix) ──────────────
+//
+// The 26.11.11 kernel cascades `session.idle` from
+// `session.status {type:"idle"}` (publish(Status) then, on idle,
+// publish(Idle) — drained from the binary), but the standalone Idle event
+// stopped reaching plugins (last arrival 2026-11-05, across a binary
+// upgrade; busy keeps arriving). The plugin therefore translates the idle
+// half of Status itself; these fixtures pin the decision core.
+
+// The envelope shape the kernel hands the event hook (busy form measured in
+// diag logs; the idle form differs only in status.type — same shape the
+// kernel's own cascade reads).
+expect(
+  "extract status type: busy",
+  extractStatusType({ status: { type: "busy" } }),
+  "busy"
+)
+expect(
+  "extract status type: idle",
+  extractStatusType({ status: { type: "idle" } }),
+  "idle"
+)
+expect("extract status type: missing → null", extractStatusType({}), null)
+expect("extract status type: non-string → null", extractStatusType({ status: { type: 7 } }), null)
+
+// The translation fires only for the tracked session's idle status.
+expect(
+  "tracked session idle → relay",
+  shouldRelayIdle("ses_main", "ses_main", "idle"),
+  true
+)
+// busy is the running half — never a turn end.
+expect(
+  "tracked session busy → no relay",
+  shouldRelayIdle("ses_main", "ses_main", "busy"),
+  false
+)
+// Child sessions (e.g. "Auto-Memory Extraction", parentID=ses_silent)
+// publish their own status on the same bus; their idle must not end the
+// main session's turn (AGENTS §7.1 item 26).
+expect(
+  "child session idle → no relay",
+  shouldRelayIdle("ses_main", "ses_child", "idle"),
+  false
+)
+expect(
+  "untracked plugin (null session) → no relay",
+  shouldRelayIdle(null, "ses_main", "idle"),
+  false
+)
+expect(
+  "status event without sessionID → no relay",
+  shouldRelayIdle("ses_main", null, "idle"),
+  false
+)
 
 console.log(failures === 0 ? "\nall fixtures passed" : `\n${failures} fixture(s) FAILED`)
 process.exit(failures === 0 ? 0 : 1)

@@ -32,6 +32,13 @@ let directory = ""
 let lastAnnounceAt = 0
 let beats = 0
 
+/// TEMPORARY (same batch as the heartbeat diagnostics): a per-type tally of
+/// every bus event the kernel hands us, dumped once per heartbeat. The
+/// 2026-11-20 idle investigation could not tell from existing logs which
+/// event types still reach plugins in 26.11.11 — this answers it in one
+/// real session.
+const eventCounts: Record<string, number> = {}
+
 function diag(msg: string): void {
   try {
     appendFileSync(DIAG_LOG, `${new Date().toISOString()} ${msg}\n`)
@@ -47,6 +54,37 @@ function extractSessionId(properties: any): string | null {
   const info = properties.info
   if (info && typeof info.id === "string") return info.id
   return null
+}
+
+/// The status shape the kernel publishes on the bus. Extracted from the
+/// envelope `session.status` carries, so the translate + relay paths in the
+/// event hook can be exercised against fixtures without a kernel.
+function extractStatusType(properties: any): string | null {
+  const type = properties?.status?.type
+  return typeof type === "string" ? type : null
+}
+
+/// Decision core for the session.status → session.idle translation.
+/// Pure, so it can be fixture-tested like rulesetVerdict.
+///
+/// Measured 2026-11-20 (26.11.11 binary): the kernel cascades
+/// `session.idle` from `session.status {type:"idle"}` (`publish(Status)`
+/// then `if (n.type === "idle") publish(Idle)`), but that Idle event never
+/// reached the plugin — while Status itself does (28 busy relays/session,
+/// and busy is the other value of the same enum `["busy","idle"]`). When the
+/// plugin sees the tracked session's status go idle, the turn is over, and
+/// the translation below feeds the existing "Stop"/"session.idle" handling
+/// in AgentManager unchanged.
+function shouldRelayIdle(
+  trackedSessionId: string | null,
+  eventSessionId: string | null,
+  statusType: string | null
+): boolean {
+  return (
+    trackedSessionId !== null &&
+    eventSessionId === trackedSessionId &&
+    statusType === "idle"
+  )
 }
 
 // Wire format is "<ACTION> <pid>\n<JSON payload>" followed by a half-close:
@@ -316,8 +354,6 @@ function rulesetVerdict(
   return "allow"
 }
 
-diag(`eval pid=${process.pid}`)
-
 export default {
   id: "coder-island",
 
@@ -327,7 +363,10 @@ export default {
 
     const beat = setInterval(() => {
       beats += 1
-      diag(`beat ${beats} sessionId=${sessionId ?? "null"}`)
+      const tally = Object.entries(eventCounts)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(" ")
+      diag(`beat ${beats} sessionId=${sessionId ?? "null"} events=[${tally}]`)
       void announce(true)
     }, HEARTBEAT_MS)
     // A plugin must never be the reason the agent process stays alive.
@@ -343,6 +382,8 @@ export default {
           const envelope = payload?.event ?? payload
           const type: string | undefined = envelope?.type
           if (!type) return
+
+          eventCounts[type] = (eventCounts[type] ?? 0) + 1
 
           if (!sessionId) {
             sessionId = extractSessionId(envelope?.properties)
@@ -383,15 +424,34 @@ export default {
             // child sessions publish here too. The app maps it back to
             // `.running` without touching the subtitle (AgentManager).
             const eventSessionId = extractSessionId(envelope?.properties)
-            if (
-              eventSessionId === sessionId &&
-              envelope?.properties?.status?.type === "busy"
-            ) {
-              await send("event-ca", {
-                session_id: sessionId,
-                hook_event_name: "session.status",
-                tool_input: { status: "busy" },
-              })
+            if (eventSessionId === sessionId) {
+              const statusType = extractStatusType(envelope?.properties)
+              if (statusType === "busy") {
+                await send("event-ca", {
+                  session_id: sessionId,
+                  hook_event_name: "session.status",
+                  tool_input: { status: "busy" },
+                })
+              }
+              // The idle half of the same signal is the turn end. The kernel
+              // cascades a separate `session.idle` event from this exact
+              // point (measured in the 26.11.11 binary), but that event
+              // stopped reaching plugins — the last one the app ever saw
+              // was 2026-11-05, across a binary upgrade, while busy keeps
+              // arriving. Translating here restores the end signal the row
+              // was stuck without: running rows never flipped back
+              // (2026-11-20, ses_e086). The app already handles
+              // `session.idle` ("Stop" case: .justFinished + sound +
+              // marker), so this is a drop-in replacement, and the same
+              // session filter keeps child sessions from ending the main
+              // row (an "Auto-Memory Extraction" child publishes idle too,
+              // AGENTS §7.1 item 26).
+              if (shouldRelayIdle(sessionId, eventSessionId, statusType)) {
+                await send("event-ca", {
+                  session_id: sessionId,
+                  hook_event_name: "session.idle",
+                })
+              }
             }
           }
         } catch (e: any) {
@@ -464,4 +524,10 @@ export default {
 /// docs/codearts-investigation.md §3), so this never reaches the kernel. It
 /// exists so the verdict logic can be exercised against measured fixtures
 /// without standing up a kernel (bun test file, docs/codearts-card-volume.md).
-export const __test = { RULESET_DECIDED_PERMISSIONS, globToRegExp, rulesetVerdict }
+export const __test = {
+  RULESET_DECIDED_PERMISSIONS,
+  globToRegExp,
+  rulesetVerdict,
+  extractStatusType,
+  shouldRelayIdle,
+}
