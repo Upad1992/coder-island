@@ -23,7 +23,7 @@ class HookInstaller {
     private let codebuddyEventScript = "coder-island-cb-event"
     /// Qoder's launchers (`permission-qoder` / `event-qoder`). Same wire shape
     /// as every other platform; the action name is the only thing that tells
-    /// the app which agent is calling (ADR 0014).
+    /// the app which agent is calling (ADR 0016).
     private let qoderPermissionScript = "coder-island-qoder-permission"
     private let qoderEventScript = "coder-island-qoder-event"
     private let statusLineScript = "coder-island-statusline"
@@ -98,7 +98,7 @@ class HookInstaller {
     /// reason the exception above exists.
     static let codebuddyPreToolUseMatcher = "AskUserQuestion"
 
-    /// Qoder lifecycle events we subscribe to (ADR 0014). Its hook system is
+    /// Qoder lifecycle events we subscribe to (ADR 0016). Its hook system is
     /// Claude-shaped (bundled `hook-config` skill + Zod schemas in the worker
     /// runtime), so the names are Claude's. `Notification` is left out on
     /// purpose: Qoder's own idle/completion tips would only duplicate what
@@ -695,7 +695,7 @@ class HookInstaller {
 
     // MARK: - Qoder hook registration
 
-    /// Merge Coder Island's hooks into `~/.qoder-cn/settings.json` (ADR 0014).
+    /// Merge Coder Island's hooks into `~/.qoder-cn/settings.json` (ADR 0016).
     ///
     /// Same read-modify-write discipline as CodeBuddy: everything we don't own
     /// is preserved verbatim, our entries are replaced (not appended) so

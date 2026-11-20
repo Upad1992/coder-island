@@ -62,7 +62,7 @@ extension AgentType {
     /// DuMate embeds a forked opencode whose question tool keeps its pending
     /// state in SQLite; the answer never leaves the GUI, so notify + jump only.
     /// Qoder CN is a GUI over the same SDK runtime as its CLI, whose hook
-    /// protocol is Claude-compatible (ADR 0014). Notify + jump is the asked-for
+    /// protocol is Claude-compatible (ADR 0016). Notify + jump is the asked-for
     /// ceiling: the PermissionRequest hook can in principle carry a decision,
     /// but that path is unverified against the GUI, so approve stays off until
     /// it is measured.

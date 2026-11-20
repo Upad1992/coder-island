@@ -1969,12 +1969,12 @@ class AgentManager: ObservableObject {
         return "unknown"
     }
 
-    // MARK: - Qoder (GUI, hook-fed registry — ADR 0014)
+    // MARK: - Qoder (GUI, hook-fed registry — ADR 0016)
 
     /// One Qoder session as reported by its hook events. The GUI writes no
     /// transcript a scanner could poll and one app process serves many chats,
     /// so this registry — filled by `applyQoderHookEvent` — is the only place
-    /// its state exists (ADR 0014).
+    /// its state exists (ADR 0016).
     private struct QoderSessionReport {
         var cwd: String?
         var status: AgentStatus

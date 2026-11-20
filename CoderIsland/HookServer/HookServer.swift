@@ -46,7 +46,7 @@ class HookServer {
                             _ toolInput: [String: Any]?,
                             _ errorMessage: String?) -> Void)?
 
-    /// Qoder's lifecycle relay (ADR 0014). The GUI writes no transcript a
+    /// Qoder's lifecycle relay (ADR 0016). The GUI writes no transcript a
     /// scanner could poll and has no per-session process, so these events are
     /// the only proof a Qoder session exists — AgentManager records them into
     /// its own registry rather than the generic applyHookEvent path, which
@@ -124,7 +124,7 @@ class HookServer {
         // per platform (its `message` replaces the whole denial reason, while
         // Claude appends to a standard one). Everything else about the request
         // is byte-identical, so both actions share this branch.
-        // Qoder's hook protocol is Claude-shaped end to end (ADR 0014), so its
+        // Qoder's hook protocol is Claude-shaped end to end (ADR 0016), so its
         // permission action reuses the Claude denial wording; only the origin
         // needs to be distinct so cards and capability switches know the agent.
         let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy
@@ -320,7 +320,7 @@ class HookServer {
             // `event-ca` is delivered by the CodeArts plugin, which runs inside
             // the agent process — its `hook_event_name` values are CodeArts'
             // own bus events (currently only `session.idle`).
-            // `event-qoder` is delivered by Qoder's launcher (ADR 0014): the
+            // `event-qoder` is delivered by Qoder's launcher (ADR 0016): the
             // GUI writes no transcript a scanner could poll, so its events go
             // to a dedicated callback that creates and updates the session's
             // registry entry instead of the generic applyHookEvent path.

@@ -240,7 +240,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
-        // Qoder's events are the only proof its GUI sessions exist (ADR 0014),
+        // Qoder's events are the only proof its GUI sessions exist (ADR 0016),
         // so they feed a dedicated registry instead of applyHookEvent, which
         // expects a row the scan has already discovered.
         server.onQoderLifecycleEvent = { [weak self] eventName, sessionId, cwd, toolName, toolInput, errorMessage in

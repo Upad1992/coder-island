@@ -14,7 +14,7 @@
 - **实测结果（2026-11-20 08:47–08:48，measured）**：Qoder GUI 会话执行用户 hooks——
   `UserPromptSubmit → PreToolUse/PostToolUse → Stop` 两轮完整周期，行 + 完成音正常（用户确认）。
   权限请求未触发（`permissionMode:"auto"` 静默放行），权限卡路径已装未测（known-gaps）。
-- ADR 0014 已修正一处错误调研结论：**GUI 真实对话会写 projects 转录**（昨晚的判据用了一个
+- ADR 0016 已修正一处错误调研结论：**GUI 真实对话会写 projects 转录**（昨晚的判据用了一个
   没跑过对话的预热会话）；hook 仍是正选，轮询降级为备选。
 
 ## 2. 下一步
@@ -28,7 +28,7 @@
 ## 3. 新会话提示词（可直接粘贴）
 
 ```
-继续 Qoder 接入收尾：先读 docs/adr/0014-qoder-hook-channel.md 的「修正」「实测」两节和
+继续 Qoder 接入收尾：先读 docs/adr/0016-qoder-hook-channel.md 的「修正」「实测」两节和
 HANDOFF.md §2。work tree 在 ~/Workspace/IndependentProject/coder-island-qoder
 （分支 feat/qoder-notifications），不要在主 checkout 动手。
 AGENTS.md 会自动注入，不用读。
