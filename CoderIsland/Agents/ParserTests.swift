@@ -894,6 +894,65 @@ enum ParserTests {
                 return resolved == "conv-unknown"
             },
             LogicTestCase(
+                "CodeArts answers go back as an answers array, not a hook decision",
+                note: "the plugin POSTs this verbatim to /question/{id}/reply; the kernel wants a string array per question"
+            ) {
+                let json = HookServer.buildAskReplyBody(
+                    origin: .codeArts,
+                    originalToolInput: nil,
+                    answer: "选项A"
+                )
+                return json == #"{"answers":[["选项A"]]}"#
+            },
+            LogicTestCase(
+                "CodeArts never turns a blank pick into an answer",
+                note: "red line 4 — an ending without a decision must reach the kernel as nothing at all"
+            ) {
+                HookServer.buildAskReplyBody(origin: .codeArts, originalToolInput: nil, answer: "") == "{}"
+            },
+            LogicTestCase(
+                "Claude keeps its own hookSpecificOutput shape",
+                note: "the same call site serves both platforms, so the branch has to stay visible"
+            ) {
+                let input: [String: Any] = ["questions": [["question": "q"]]]
+                let json = HookServer.buildAskReplyBody(
+                    origin: .claude,
+                    originalToolInput: input,
+                    answer: "A"
+                )
+                return json.contains("hookSpecificOutput") && !json.contains(#""answers":[[""#)
+            },
+            LogicTestCase(
+                "× voids a CodeArts question and denies a Claude one",
+                note: "docs/card-actions.md — the same button means opposite things per platform"
+            ) {
+                HookServer.buildAskCancelBody(origin: .codeArts) == "{}"
+                    && HookServer.buildAskCancelBody(origin: .claude).contains("\"behavior\":\"deny\"")
+            },
+            LogicTestCase(
+                "question-ca dispatches before EOF like permission-ca",
+                note: "the plugin cannot read our reply after it half-closes, so both its actions are the early-dispatch pair"
+            ) {
+                let body = #"{"request_id":"que_1"}"#
+                let question = Data("question-ca 4711\n\(body)".utf8)
+                let permission = Data("permission-ca 4711\n\(body)".utf8)
+                return HookServerSocket.hasCompleteDecisionRequest(question)
+                    && HookServerSocket.hasCompleteDecisionRequest(permission)
+            },
+            LogicTestCase(
+                "every other action still waits for EOF, and a half body waits too",
+                note: "the Swift helpers rely on the original contract"
+            ) {
+                let event = Data("event-ca 4711\n{\"hook_event_name\":\"Stop\"}".utf8)
+                let noBody = Data("question-ca 4711\n".utf8)
+                let truncated = Data("question-ca 4711\n{\"request_id\":\"que".utf8)
+                let noNewline = Data("question-ca 4711".utf8)
+                return !HookServerSocket.hasCompleteDecisionRequest(event)
+                    && !HookServerSocket.hasCompleteDecisionRequest(noBody)
+                    && !HookServerSocket.hasCompleteDecisionRequest(truncated)
+                    && !HookServerSocket.hasCompleteDecisionRequest(noNewline)
+            },
+            LogicTestCase(
                 "Cancelling a question denies it instead of leaving it pending",
                 note: "an empty reply keeps Claude waiting; a deny is the ESC-equivalent"
             ) {

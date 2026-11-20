@@ -138,8 +138,10 @@ class HookServer {
         // Qoder's hook protocol is Claude-shaped end to end (ADR 0016), so its
         // permission action reuses the Claude denial wording; only the origin
         // needs to be distinct so cards and capability switches know the agent.
+        // `question-ca` is CodeArts too: same plugin, same process, and its
+        // answer goes back in CodeArts' shape rather than Claude's (ADR 0019).
         let origin: PermissionOrigin = action == "permission-cb" ? .codebuddy
-            : (action == "permission-ca" ? .codeArts
+            : ((action == "permission-ca" || action == "question-ca") ? .codeArts
             : (action == "permission-qoder" ? .qoder : .claude))
 
         // The id of the tool call this request is about — the only key that
@@ -155,7 +157,8 @@ class HookServer {
         // than by uninstalling hooks — toggling stays instant and touches no
         // platform config file.
         let carriesDecision = action == "permission" || action == "permission-cb"
-            || action == "permission-ca" || action == "permission-qoder" || action == "ask"
+            || action == "permission-ca" || action == "permission-qoder"
+            || action == "ask" || action == "question-ca"
         if carriesDecision,
            !AgentCapabilitySettings.isEnabled(.notify, for: origin.agentType) {
             debugLog("[HookServer] notify disabled for \(origin.agentType.rawValue), replying no decision")
@@ -302,6 +305,84 @@ class HookServer {
             )
             DispatchQueue.main.async {
                 self.onPermissionRequest?(request)
+            }
+
+        case "question-ca":
+            // CodeArts asks questions on its own bus, and the plugin is the only
+            // thing inside that process that can answer them: `ctx.serverUrl` is
+            // nominal and nothing listens, so the app cannot POST by itself
+            // (AGENTS §7.1 item 32, docs/adr/0019). This action therefore holds
+            // the connection until the card is answered or voided, and the
+            // plugin turns our body into the kernel call.
+            //
+            // Only single-question asks come here — the card answers one question
+            // at a time, so the plugin relays anything longer as the read-only
+            // notice card it already was.
+            let questionRequestId = (json["request_id"] as? String) ?? ""
+            let askToolInput = json["tool_input"] as? [String: Any] ?? [:]
+            // A retry of an ask already on screen re-points that card at this
+            // connection instead of drawing a second one — same `rebindTarget`
+            // discipline as `permission-ca` above.
+            if let existingId = HookServer.rebindTarget(
+                forRequestKey: questionRequestId,
+                in: pendingRequests.map { (id: $0.key, dedupeKey: $0.value.dedupeKey) }
+            ) {
+                // Close the connection the plugin already abandoned.
+                pendingRequests[existingId]?.reply(Data("{}".utf8))
+                pendingRequests[existingId]?.reply = reply
+                pendingRequests[existingId]?.peer = peer
+                HookServer.traceEventIngress(
+                    eventName: "QuestionRebind",
+                    sessionId: sessionId,
+                    agentId: nil,
+                    toolName: "question",
+                    pid: hookPid
+                )
+                return
+            }
+            guard let fields = HookServer.questionFields(from: askToolInput) else {
+                // No question text we can show: say "no decision" at once so the
+                // plugin falls back to notifying and the TUI keeps its prompt.
+                HookServer.traceEventIngress(
+                    eventName: "QuestionRequestUnparsed",
+                    sessionId: sessionId,
+                    agentId: nil,
+                    toolName: "question",
+                    pid: hookPid
+                )
+                reply(Data("{}".utf8))
+                return
+            }
+            HookServer.traceEventIngress(
+                eventName: "QuestionRequest",
+                sessionId: sessionId,
+                agentId: nil,
+                toolName: "question",
+                pid: hookPid
+            )
+            let ask = AskRequest(
+                id: requestId,
+                sessionId: sessionId,
+                question: fields.title,
+                header: fields.header,
+                options: fields.options,
+                multiSelect: false,
+                readOnly: false
+            )
+            pendingRequests[requestId] = PendingRequest(
+                reply: reply,
+                type: .ask,
+                allowSuggestion: nil,
+                originalToolInput: askToolInput,
+                createdAt: Date(),
+                sessionId: sessionId,
+                origin: .codeArts,
+                toolUseId: questionRequestId.isEmpty ? nil : questionRequestId,
+                peer: peer,
+                dedupeKey: questionRequestId.isEmpty ? nil : questionRequestId
+            )
+            DispatchQueue.main.async {
+                self.onAskQuestion?(ask)
             }
 
         case "ask":
@@ -494,13 +575,13 @@ class HookServer {
             }
 
             // CodeArts asks questions inside its own TUI, so the bus event the
-            // plugin relays is the only proof one exists. Read-only card, same
-            // shape as CodeBuddy's: answering needs `client.question.reply`,
-            // which exists only inside the agent process and over no listener
-            // the app could reach (measured 2026-11-20 — the CLI has no TCP
-            // socket in TUI mode). Retiring by the request id the `.replied`
-            // half carries is what keeps a parallel question in the same
-            // session from being dismissed by mistake.
+            // plugin relays is the only proof one exists. This branch is now the
+            // fallback: a single-question ask arrives as `question-ca` and is
+            // answerable, while anything the card cannot answer (several
+            // questions in one ask) still lands here as the read-only notice
+            // card CodeBuddy questions use. Retiring by the request id the
+            // `.replied` half carries is what keeps a parallel question in the
+            // same session from being dismissed by mistake.
             if isCodeArtsEvent, eventName == "QuestionAsked" {
                 attachQuestionCard(
                     fields: toolInput.flatMap { HookServer.questionFields(from: $0) },
@@ -922,7 +1003,8 @@ class HookServer {
     func respondToAsk(requestId: String, answer: String) {
         queue.async {
             guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
-            let body = HookServer.buildAskHookOutput(
+            let body = HookServer.buildAskReplyBody(
+                origin: pending.origin,
                 originalToolInput: pending.originalToolInput,
                 answer: answer
             )
@@ -937,19 +1019,21 @@ class HookServer {
     }
 
     /// User dismissed the question in the notch without answering it.
-    /// Answering with a deny is what makes Claude stop waiting and move
-    /// on (the same outcome as pressing ESC in its own UI); an empty
-    /// object would leave the prompt pending.
+    /// For Claude that is a real decision: the deny is what makes it stop
+    /// waiting (the same outcome as pressing ESC in its own UI), so an empty
+    /// object would leave its prompt pending. CodeArts is the opposite case —
+    /// see `buildAskCancelBody`.
     func cancelAsk(requestId: String) {
         queue.async {
             guard let pending = self.pendingRequests.removeValue(forKey: requestId) else { return }
+            let isVoid = pending.origin == .codeArts
             HookServer.traceAnswer(
                 requestId: requestId,
                 sessionId: pending.sessionId,
-                decision: "cancel",
+                decision: isVoid ? "void" : "cancel",
                 age: Date().timeIntervalSince(pending.createdAt)
             )
-            pending.reply(Data(HookServer.buildAskCancelHookOutput().utf8))
+            pending.reply(Data(HookServer.buildAskCancelBody(origin: pending.origin).utf8))
         }
     }
 
@@ -972,6 +1056,36 @@ class HookServer {
             return str
         }
         return "{}"
+    }
+
+    /// The body that ends an answered question card. Two shapes, because two
+    /// different waiters: Claude takes a `hookSpecificOutput` decision on its
+    /// PermissionRequest, while CodeArts takes the plain `answers` array that
+    /// the plugin POSTs to its kernel (docs/adr/0019). One question per card,
+    /// hence the one-element outer array — `answers` is indexed by question.
+    static func buildAskReplyBody(
+        origin: PermissionOrigin,
+        originalToolInput: [String: Any]?,
+        answer: String
+    ) -> String {
+        guard origin == .codeArts else {
+            return buildAskHookOutput(originalToolInput: originalToolInput, answer: answer)
+        }
+        guard !answer.isEmpty else { return "{}" }
+        let output: [String: Any] = ["answers": [[answer]]]
+        guard let data = try? JSONSerialization.data(withJSONObject: output, options: []),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    /// `×` on a CodeArts question card is "I am not answering here", not a
+    /// reject. POSTing a reject would put an answer the user never gave into
+    /// that transcript (AGENTS §6.4, docs/adr/0019 point 4), and the TUI keeps
+    /// its own prompt open either way, so voiding loses nothing.
+    static func buildAskCancelBody(origin: PermissionOrigin) -> String {
+        origin == .codeArts ? "{}" : buildAskCancelHookOutput()
     }
 
     /// Build the JSON the AskUserQuestion permission hook returns to

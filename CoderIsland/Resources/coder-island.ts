@@ -7,9 +7,10 @@
 // a row for it, relay "this turn ended", suppress permission cards that
 // the kernel is about to allow on its own (see docs/codearts-card-volume.md —
 // measured 2026-11-20: the hook fires BEFORE the kernel evaluates its ruleset,
-// so every ruleset-allowed read/glob/… used to draw a no-op card), and relay
-// the kernel's question events so the notch can show them
-// (docs/codearts-question-cards.md).
+// so every ruleset-allowed read/glob/… used to draw a no-op card), and carry
+// the kernel's questions to the notch — answering one there is delivered back
+// through this process, because nothing else can reach it
+// (docs/codearts-question-answer-entry.md, docs/adr/0019).
 //
 // Hard rule (AGENTS.md §7.1 item 20): nothing here may await indefinitely.
 // `permission.ask` is awaited serially by the kernel, so a hung handler wedges
@@ -124,11 +125,11 @@ function resolveSessionBinding(
 /// CodeArts asks questions inside its own TUI and publishes them on the bus as
 /// `question.asked` / `.replied` / `.rejected` (measured 2026-11-20: 9 asked and
 /// 9 replied in one session, and the plugin relayed none of them — that is why
-/// an in-TUI question never reached the notch). Nothing here can answer them:
-/// `client.question.reply` exists only inside the agent process, and the TUI
-/// exposes no TCP listener (measured: `lsof -iTCP -sTCP:LISTEN` on the CLI
-/// process is empty). So the card is notify + jump, the shape CodeBuddy
-/// questions already use.
+/// an in-TUI question never reached the notch). Only this process can answer
+/// them: `ctx.serverUrl` opens no listener, so the answer goes out through
+/// `client._client.post` here and nowhere else (AGENTS §7.1 items 31–32).
+/// A single question is answerable from the card; anything wider degrades to
+/// notify + jump, the shape CodeBuddy questions use.
 ///
 /// Pure, so the mapping is fixture-tested without a kernel. Child sessions
 /// share the bus (AGENTS §7.1 item 26), so a question from any session other
@@ -166,99 +167,92 @@ function questionRelay(
   }
 }
 
-/// TEMPORARY (batch 3 feasibility probe, HANDOFF.md §2 step 1 — done, and
-/// ADR 0019 point 5 says delete it when in-place answering lands): where, in
-/// this process, does a pending question become answerable at all?
-///
-/// Round 1 measured `no-list` (2026-11-20, ses_e079c304, pid 71374): `ctx.client`
-/// is an object but `ctx.client.question` is `undefined` — the question namespace
-/// the binary declares is not on the client handed to plugins. So round 2 first
-/// logs the surface it actually gets, then reads the pending questions through
-/// whichever generic request method is there — the same
-/// `_client.get({url:"/question"})` the kernel's own route uses internally.
-///
-/// Read-only, and `reply`/`reject` are never touched: calling them would answer
-/// the user's real question for them (AGENTS §6.4).
-///
-/// AGENTS §7.1 item 20 is why the timeout is not optional: an await on a ctx
-/// client API can hang forever instead of rejecting, and a bare hang would
-/// leave no line at all. The bounded race turns "silence" into a measurable
-/// `timeout` verdict.
-const QUESTION_PROBE_TIMEOUT_MS = 3000
-let questionProbeDone = false
+/// How long the plugin holds a question card's connection open waiting for the
+/// notch. Chosen to exceed the app's own card TTL (default 120s, configurable up
+/// to 300s): the app always decides first — answer, void, or expire — and a
+/// click that arrived after we hung up would be silently lost. Waiting long is
+/// affordable because the kernel does not await this hook (that is why every
+/// relay here is fire-and-forget); the bound is what stops a dead app from
+/// leaking a socket (AGENTS §7.1 item 20).
+const QUESTION_WAIT_MS = 330000
 
-function probeKeyList(target: any): string {
-  try {
-    return JSON.stringify(Object.keys(target ?? {}))
-  } catch (e: any) {
-    return `threw ${String(e?.message ?? e).slice(0, 80)}`
-  }
+/// How long the POST that delivers the answer may take, bounded for the same
+/// reason as every other await in this plugin.
+const QUESTION_POST_TIMEOUT_MS = 5000
+
+/// What to do with one `question.asked`. Pure so the rule is fixture-tested
+/// without a kernel:
+///   "answer" — exactly one question and a request id: the card can collect a
+///              choice and the plugin can deliver it (docs/adr/0019).
+///   "notify" — several questions in one ask, or no id. The card answers one
+///              question at a time, so this stays the read-only notice + jump
+///              that batch 2 shipped.
+function questionAskMode(requestId: string, questions: any[]): "answer" | "notify" {
+  if (!requestId) return "notify"
+  return questions.length === 1 ? "answer" : "notify"
 }
 
-function probeQuestionApi(client: any, pendingRequestId: string, serverUrl: any): void {
-  if (questionProbeDone) return
-  questionProbeDone = true
+/// The `answers` payload to deliver, or null when nothing may be sent.
+///
+/// Strict on purpose: `{}` is what the app writes for **every** non-answer
+/// ending — void (`×`), TTL, notify disabled, an ask it could not parse — and
+/// "no decision" must never turn into an answer (AGENTS §6.4). The kernel also
+/// accepts nothing else; its own validation text is
+/// `answers must be strings, e.g. [["option1"]]`.
+function questionAnswersToPost(reply: any): string[][] | null {
+  const answers = reply?.answers
+  if (!Array.isArray(answers) || answers.length !== 1) return null
+  const picked = answers[0]
+  if (!Array.isArray(picked) || picked.length === 0) return null
+  if (!picked.every((one: any) => typeof one === "string" && one.length > 0)) return null
+  return [picked.slice()]
+}
 
-  const core = client?._client
-  const via =
-    typeof client?.question?.list === "function"
-      ? "question.list"
-      : typeof core?.get === "function"
-        ? "_client.get"
-        : typeof client?.get === "function"
-          ? "client.get"
-          : "none"
-  diag(
-    `question.probe2 surface pending=${pendingRequestId} via=${via} ` +
-      `serverUrl=${typeof serverUrl === "string" ? serverUrl : String(serverUrl)} ` +
-      `clientKeys=${probeKeyList(client)} coreKeys=${probeKeyList(core)}`
-  )
-
-  // The read-only half, through whatever call shape this client actually has.
-  const call =
-    via === "question.list"
-      ? () => client.question.list()
-      : via === "_client.get"
-        ? () => core.get({ url: "/question", query: { directory } })
-        : via === "client.get"
-          ? () => client.get({ url: "/question", query: { directory } })
-          : undefined
-  if (!call) {
-    diag(`question.probe2 get skipped no-request-method clientKeys=${probeKeyList(client)}`)
-    return
-  }
-
+/// Deliver the answer through the call shape the kernel's own generated client
+/// uses. Measured 2026-11-20: `ctx.client` has no `question` namespace (AGENTS
+/// §7.1 item 31), but `client._client.post` reaches the route — and only from
+/// inside this process, since nothing listens on `ctx.serverUrl` (item 32).
+function postQuestionAnswer(
+  client: any,
+  requestID: string,
+  answers: string[][]
+): Promise<void> {
   const started = Date.now()
+  if (typeof client?._client?.post !== "function") {
+    diag(`question.reply skipped no-post-method id=${requestID} answers=${answers.length}`)
+    return Promise.resolve()
+  }
   let timer: any
-  const timedOut = { probeTimeout: true }
+  const timedOut = { questionPostTimeout: true }
   const bounded = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(timedOut), QUESTION_PROBE_TIMEOUT_MS)
+    timer = setTimeout(() => reject(timedOut), QUESTION_POST_TIMEOUT_MS)
     if (typeof timer?.unref === "function") timer.unref()
   })
-
-  Promise.race([Promise.resolve().then(call), bounded])
+  return Promise.race([
+    Promise.resolve().then(() =>
+      client._client.post({
+        url: "/question/{requestID}/reply",
+        path: { requestID },
+        body: { answers },
+        headers: { "Content-Type": "application/json" },
+        query: { directory },
+      })
+    ),
+    bounded,
+  ])
     .then((result: any) => {
-      // The SDK wrappers differ on whether the payload is the array itself or
-      // sits under `.data`; log the count and the raw head either way.
-      const list = Array.isArray(result)
-        ? result
-        : Array.isArray(result?.data)
-          ? result.data
-          : []
-      const inList = list.some(
-        (row: any) => row?.id === pendingRequestId || row?.requestID === pendingRequestId
-      )
+      const error = result?.error ?? result?.data?.error
       diag(
-        `question.probe2 get ok rows=${list.length} pendingInList=${inList} ` +
-          `in ${Date.now() - started}ms via=${via} ` +
-          `raw=${String(JSON.stringify(result)).slice(0, 700)}`
+        `question.reply ok id=${requestID} in ${Date.now() - started}ms ` +
+          `answers=${JSON.stringify(answers)}` +
+          (error ? ` kernelError=${String(JSON.stringify(error)).slice(0, 300)}` : "")
       )
     })
     .catch((e: any) => {
       diag(
-        `question.probe2 get ${e?.probeTimeout ? "timeout" : "threw"} ` +
-          `in ${Date.now() - started}ms via=${via}` +
-          (e?.probeTimeout ? "" : ` err=${String(e?.message ?? e).slice(0, 300)}`)
+        `question.reply ${e?.questionPostTimeout ? "timeout" : "threw"} ` +
+          `id=${requestID} in ${Date.now() - started}ms answers=${JSON.stringify(answers)}` +
+          (e?.questionPostTimeout ? "" : ` err=${String(e?.message ?? e).slice(0, 300)}`)
       )
     })
     .finally(() => {
@@ -661,24 +655,49 @@ export default {
           }
 
           // Questions are the other thing the kernel publishes that the notch
-          // never heard about. `send` is fire-and-forget and the kernel does
-          // not await this hook, so a slow socket cannot wedge a question
-          // (AGENTS §7.1 item 20).
+          // never heard about. The kernel does not await this hook, so neither
+          // the relay nor a held question connection can stall CodeArts — but
+          // both stay bounded (AGENTS §7.1 item 20).
           const relay = questionRelay(sessionId, type, envelope?.properties)
           if (relay) {
-            await send("event-ca", {
-              session_id: sessionId,
-              hook_event_name: relay.hookEventName,
-              tool_use_id: relay.toolUseId,
-              ...(relay.questions.length > 0
-                ? { tool_input: { questions: relay.questions } }
-                : {}),
-            })
-            // Probed once, on the tracked session's own question, while that
-            // question is still pending. Not awaited: the kernel does not wait
-            // on this hook, and the probe is already bounded by its own timer.
-            if (relay.hookEventName === "QuestionAsked") {
-              probeQuestionApi(ctx?.client, relay.toolUseId, ctx?.serverUrl)
+            if (
+              relay.hookEventName === "QuestionAsked" &&
+              questionAskMode(relay.toolUseId, relay.questions) === "answer"
+            ) {
+              // One question with one id: `question-ca` draws the card and keeps
+              // this connection open until the notch decides. Nothing reaches the
+              // kernel unless the body carries answers — `×`, TTL, a disabled
+              // notify switch and an unparseable ask all answer `{}` (AGENTS
+              // §6.4), and the TUI keeps its own prompt in every one of those.
+              const reply = await request(
+                "question-ca",
+                {
+                  session_id: sessionId,
+                  request_id: relay.toolUseId,
+                  tool_input: { questions: relay.questions },
+                  cwd: directory,
+                },
+                QUESTION_WAIT_MS
+              )
+              const answers = questionAnswersToPost(reply)
+              if (!answers) {
+                diag(`question.hold -> nothing id=${relay.toolUseId}`)
+              } else {
+                await postQuestionAnswer(ctx?.client, relay.toolUseId, answers)
+              }
+            } else {
+              // Several questions in one ask, or no id: the card answers one
+              // question at a time, so this stays the read-only notify + jump
+              // batch 2 shipped. `send` is fire-and-forget, so a slow socket
+              // cannot wedge a question.
+              await send("event-ca", {
+                session_id: sessionId,
+                hook_event_name: relay.hookEventName,
+                tool_use_id: relay.toolUseId,
+                ...(relay.questions.length > 0
+                  ? { tool_input: { questions: relay.questions } }
+                  : {}),
+              })
             }
           }
         } catch (e: any) {
@@ -766,5 +785,7 @@ export const __test = {
   shouldRelayIdle,
   mayRetryRequest,
   questionRelay,
+  questionAskMode,
+  questionAnswersToPost,
   resolveSessionBinding,
 }

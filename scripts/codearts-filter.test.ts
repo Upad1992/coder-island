@@ -19,6 +19,8 @@ const {
   shouldRelayIdle,
   mayRetryRequest,
   questionRelay,
+  questionAskMode,
+  questionAnswersToPost,
   resolveSessionBinding,
 } = __test
 
@@ -324,6 +326,37 @@ expect(
   resolveSessionBinding("ses_a", "session.updated", {}),
   "ses_a"
 )
+
+// ── what may be answered from the card (batch 3, docs/adr/0019) ────────────
+//
+// `question-ca` is a held connection: the notch answers it or voids it, and the
+// plugin turns a real answer into the kernel POST. The two decisions below are
+// the whole safety surface — which asks are answerable at all, and when a body
+// counts as an answer. Red line 4 says a card nobody answered must never become
+// an approval, so every `{}`-shaped ending has to fall out as `null`.
+
+expect("one question with an id is answerable", questionAskMode("que_1", [{ question: "q" }]), "answer")
+// The card collects one answer at a time; a multi-question ask would be
+// answered half and left the rest hanging in the TUI.
+expect("two questions in one ask stay notify-only", questionAskMode("que_1", [{ question: "a" }, { question: "b" }]), "notify")
+expect("an ask with no questions stays notify-only", questionAskMode("que_1", []), "notify")
+// Without the id there is nothing to POST to, however few questions there are.
+expect("no request id is never answerable", questionAskMode("", [{ question: "q" }]), "notify")
+
+expect("a chosen label becomes answers", questionAnswersToPost({ answers: [["选项A"]] }), [["选项A"]])
+// Multi-select arrives as several labels in the one question's array.
+expect("several labels stay one question's answer", questionAnswersToPost({ answers: [["a", "b"]] }), [["a", "b"]])
+expect("no body is not an answer", questionAnswersToPost(null), null)
+// `{}` is what the app writes for `×`, TTL, notify disabled and an unparseable
+// ask — "no decision" in every case.
+expect("empty object is not an answer", questionAnswersToPost({}), null)
+expect("empty answers array is not an answer", questionAnswersToPost({ answers: [] }), null)
+expect("empty selection is not an answer", questionAnswersToPost({ answers: [[]] }), null)
+expect("empty string is not an answer", questionAnswersToPost({ answers: [[""]] }), null)
+// The kernel's own validation: `answers must be strings, e.g. [["option1"]]`.
+expect("non-string entries are not an answer", questionAnswersToPost({ answers: [[1]] }), null)
+// Two questions would mean we answered the wrong one — deliver neither.
+expect("answers for two questions are refused", questionAnswersToPost({ answers: [["a"], ["b"]] }), null)
 
 console.log(failures === 0 ? "\nall fixtures passed" : `\n${failures} fixture(s) FAILED`)
 process.exit(failures === 0 ? 0 : 1)

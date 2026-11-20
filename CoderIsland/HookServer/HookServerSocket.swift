@@ -209,13 +209,14 @@ final class HookServerSocket {
                 switch HookServerSocket.readAction(n: n, err: err, expired: expired) {
                 case .accumulate(let count):
                     data.append(buf, count: count)
-                    // One action is allowed to dispatch before EOF: CodeArts'
+                    // Two actions are allowed to dispatch before EOF: CodeArts'
                     // plugin cannot read our reply after it half-closes
-                    // (measured 0–2 times in 10), so it is invited to keep the
-                    // connection open. Every other action keeps the original
-                    // contract — wait for EOF — because that is what the Swift
-                    // helpers depend on.
-                    if HookServerSocket.hasCompletePermissionRequest(data) { break readLoop }
+                    // (measured 0–2 times in 10), so its permission asks and its
+                    // question asks keep the connection open and wait for an
+                    // answer. Every other action keeps the original contract —
+                    // wait for EOF — because that is what the Swift helpers
+                    // depend on.
+                    if HookServerSocket.hasCompleteDecisionRequest(data) { break readLoop }
                 case .keepWaiting:
                     continue readLoop
                 case .finished:
@@ -323,17 +324,22 @@ final class HookServerSocket {
         return .finished
     }
 
-    /// True when `data` already holds a `permission-ca` action line followed by
-    /// a complete JSON body — the only action permitted to dispatch before EOF.
+    /// Actions sent by the CodeArts plugin, which answers them by replying on
+    /// the open connection rather than by half-closing first.
+    private static let pluginHeldActions: Set<String> = ["permission-ca", "question-ca"]
+
+    /// True when `data` already holds one of the plugin's held actions followed
+    /// by a complete JSON body — the only requests permitted to dispatch
+    /// before EOF.
     ///
     /// Deliberately narrow: nothing else is allowed to change the shared
     /// "dispatch once the peer has finished writing" rule, because Claude Code
     /// and CodeBuddy helpers rely on it and neither needs a half-dead socket.
-    private static func hasCompletePermissionRequest(_ data: Data) -> Bool {
+    static func hasCompleteDecisionRequest(_ data: Data) -> Bool {
         guard let newline = data.firstIndex(of: 0x0A) else { return false }
         let head = String(data: data[data.startIndex..<newline], encoding: .utf8) ?? ""
         let action = head.split(separator: " ", maxSplits: 1).first.map(String.init) ?? head
-        guard action == "permission-ca" else { return false }
+        guard pluginHeldActions.contains(action) else { return false }
         let body = Data(data[data.index(after: newline)...])
         guard !body.isEmpty else { return false }
         return (try? JSONSerialization.jsonObject(with: body)) != nil
