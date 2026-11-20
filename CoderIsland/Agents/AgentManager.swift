@@ -2003,15 +2003,20 @@ class AgentManager: ObservableObject {
     /// truth for both existence and status. `eventName` is nil for a
     /// permission payload, otherwise the hook_event_name of a lifecycle event.
     ///
-    /// On first sight the session row is inserted directly instead of waiting
-    /// for the next scan, so the very event that revealed the session can
-    /// still land on it (e.g. a `Stop` right after app launch plays its
-    /// completion sound instead of dissolving into an idle placeholder).
+    /// On the first *substantive* event the session row is inserted directly
+    /// instead of waiting for the next scan, so the very event that revealed
+    /// the session can still land on it (e.g. a `Stop` right after app launch
+    /// plays its completion sound instead of dissolving into an idle
+    /// placeholder). `SessionStart` deliberately does not create the row:
+    /// the client's context compaction announces itself as `SessionStart`
+    /// under throwaway session ids — measured 2026-11-20, two of them within
+    /// two seconds with zero follow-up events, each one became a phantom row.
+    /// A real session proves itself with its first substantive event, which
+    /// is also when a row matters.
     func registerZcodeSession(sessionId: String, pid: Int32?, cwd: String?, eventName: String?) {
         guard !sessionId.isEmpty, sessionId != "unknown" else { return }
 
         let now = Date()
-        var isNew = false
         zcodeRegistryQueue.sync {
             if var existing = zcodeSessions[sessionId] {
                 existing.lastEventAt = now
@@ -2021,7 +2026,6 @@ class AgentManager: ObservableObject {
                 existing.finishedAt = eventName == "Stop" ? now : nil
                 zcodeSessions[sessionId] = existing
             } else {
-                isNew = true
                 zcodeSessions[sessionId] = ZcodeSessionReport(
                     pid: pid ?? 0,
                     cwd: cwd,
@@ -2031,36 +2035,40 @@ class AgentManager: ObservableObject {
             }
         }
 
-        let insertRow: () -> Void = {
-            guard !self.knownSessionIds.contains(sessionId),
-                  !self.sessions.contains(where: { $0.id == sessionId }) else { return }
-            let name = cwd.map { ($0 as NSString).lastPathComponent } ?? "ZCode"
-            self.sessions.append(AgentSession(
-                id: sessionId,
-                agentType: .zcode,
-                // pid 0, like Trae and WorkBuddy: every ZCode conversation
-                // reports the SAME hook parent (the app's helper process), so
-                // a nonzero pid would make the pid-based session resolution
-                // merge concurrent conversations into one row. The id alone
-                // is the identity.
-                pid: 0,
-                taskName: name.isEmpty ? "ZCode" : name,
-                status: .idle,
-                terminalApp: "ZCode",
-                workingDirectory: cwd
-            ))
-            self.knownSessionIds.insert(sessionId)
-            islandTrace("row-add", "agent=zcode id=\(sessionId) pid=\(pid ?? 0) source=hook-direct")
-        }
-        if Thread.isMainThread {
-            if isNew { insertRow() }
-        } else {
-            DispatchQueue.main.sync(execute: {
-                if isNew { insertRow() }
-            })
+        var inserted = false
+        if eventName != "SessionStart" {
+            let insertRow: () -> Bool = {
+                guard !self.knownSessionIds.contains(sessionId),
+                      !self.sessions.contains(where: { $0.id == sessionId }) else { return false }
+                let name = cwd.map { ($0 as NSString).lastPathComponent } ?? "ZCode"
+                self.sessions.append(AgentSession(
+                    id: sessionId,
+                    agentType: .zcode,
+                    // pid 0, like Trae and WorkBuddy: every ZCode conversation
+                    // reports the SAME hook parent (the app's helper process),
+                    // so a nonzero pid would make the pid-based session
+                    // resolution merge concurrent conversations into one row.
+                    // The id alone is the identity.
+                    pid: 0,
+                    taskName: name.isEmpty ? "ZCode" : name,
+                    status: .idle,
+                    terminalApp: "ZCode",
+                    workingDirectory: cwd
+                ))
+                self.knownSessionIds.insert(sessionId)
+                islandTrace("row-add", "agent=zcode id=\(sessionId) pid=\(pid ?? 0) source=hook-direct")
+                return true
+            }
+            if Thread.isMainThread {
+                inserted = insertRow()
+            } else {
+                DispatchQueue.main.sync(execute: {
+                    inserted = insertRow()
+                })
+            }
         }
 
-        if isNew {
+        if inserted {
             debugLog("[ZCode] session appeared id=\(sessionId) pid=\(pid ?? 0)")
             // The scan still has to see the row through the registry so the
             // removal pass does not drop it as scan-absent.
