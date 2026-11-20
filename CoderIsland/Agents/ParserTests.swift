@@ -677,6 +677,22 @@ enum ParserTests {
                     && !fields.multiSelect
             },
             LogicTestCase(
+                "CodeArts question shape parses without descriptions",
+                note: "drained from the 26.11.11 binary: options carry only {label}, so the card must not lose them"
+            ) {
+                let toolInput: [String: Any] = [
+                    "questions": [[
+                        "header": "方案",
+                        "question": "是否认可上述 3 批次方案？",
+                        "options": [["label": "y"], ["label": "n"]],
+                    ]]
+                ]
+                guard let fields = HookServer.questionFields(from: toolInput) else { return false }
+                return fields.options.count == 2
+                    && fields.options.map(\.label) == ["y", "n"]
+                    && fields.options.first?.description.isEmpty == true
+            },
+            LogicTestCase(
                 "Tool input without a questions array is not a card",
                 note: "every other PreToolUse payload reaches the same handler; it must not produce an empty card"
             ) {

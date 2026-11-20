@@ -18,6 +18,7 @@ const {
   extractStatusType,
   shouldRelayIdle,
   mayRetryRequest,
+  questionRelay,
 } = __test
 
 const G = [
@@ -214,6 +215,60 @@ expect(
   "reply is final",
   mayRetryRequest({ value: { status: "allow" }, retriable: true, attempt: 0, maxRetries: 2 }),
   false
+)
+
+// ── the question relay (batch 2, 2026-11-20) ───────────────────────────────
+//
+// CodeArts asks questions in its own TUI and publishes them on the bus. The
+// shapes below are drained from the 26.11.11 binary: `question.asked` carries
+// `{sessionID, id, questions:[{question, header, options:[{label}]}]}`, the
+// answered/rejected halves name the same request as `requestID`.
+
+expect(
+  "question.asked relays the questions array",
+  questionRelay("ses_main", "question.asked", {
+    sessionID: "ses_main",
+    id: "que_1",
+    questions: [{ question: "是否认可上述 3 批次方案？", header: "方案", options: [{ label: "y" }, { label: "n" }] }],
+  }),
+  {
+    hookEventName: "QuestionAsked",
+    toolUseId: "que_1",
+    questions: [{ question: "是否认可上述 3 批次方案？", header: "方案", options: [{ label: "y" }, { label: "n" }] }],
+  }
+)
+// The card is retired by the exact request, so `.replied` must carry its id.
+expect(
+  "question.replied names the request it answers",
+  questionRelay("ses_main", "question.replied", { sessionID: "ses_main", requestID: "que_1" }),
+  { hookEventName: "QuestionAnswered", toolUseId: "que_1", questions: [] }
+)
+expect(
+  "question.rejected closes the same card",
+  questionRelay("ses_main", "question.rejected", { sessionID: "ses_main", requestID: "que_1" }),
+  { hookEventName: "QuestionRejected", toolUseId: "que_1", questions: [] }
+)
+// Child sessions (Auto-Memory Extraction etc.) share the bus — item 26 again.
+expect(
+  "another session's question relays nothing",
+  questionRelay("ses_main", "question.asked", { sessionID: "ses_child", id: "que_2", questions: [] }),
+  null
+)
+expect(
+  "plugin without a resolved session relays nothing",
+  questionRelay(null, "question.asked", { sessionID: "ses_any", id: "que_3", questions: [] }),
+  null
+)
+// An asked event with no id could never be retired, so it must not draw a card.
+expect(
+  "question.asked without id → null",
+  questionRelay("ses_main", "question.asked", { sessionID: "ses_main", questions: [] }),
+  null
+)
+expect(
+  "unrelated bus event relays nothing",
+  questionRelay("ses_main", "session.status", { sessionID: "ses_main", status: { type: "busy" } }),
+  null
 )
 
 console.log(failures === 0 ? "\nall fixtures passed" : `\n${failures} fixture(s) FAILED`)

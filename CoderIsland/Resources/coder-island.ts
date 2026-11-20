@@ -87,6 +87,53 @@ function shouldRelayIdle(
   )
 }
 
+/// What the app needs to draw or retire a question card, from one bus event.
+///
+/// CodeArts asks questions inside its own TUI and publishes them on the bus as
+/// `question.asked` / `.replied` / `.rejected` (measured 2026-11-20: 9 asked and
+/// 9 replied in one session, and the plugin relayed none of them — that is why
+/// an in-TUI question never reached the notch). Nothing here can answer them:
+/// `client.question.reply` exists only inside the agent process, and the TUI
+/// exposes no TCP listener (measured: `lsof -iTCP -sTCP:LISTEN` on the CLI
+/// process is empty). So the card is notify + jump, the shape CodeBuddy
+/// questions already use.
+///
+/// Pure, so the mapping is fixture-tested without a kernel. Child sessions
+/// share the bus (AGENTS §7.1 item 26), so a question from any session other
+/// than the tracked one relays nothing.
+function questionRelay(
+  trackedSessionId: string | null,
+  type: string,
+  properties: any
+): { hookEventName: string; toolUseId: string; questions: any[] } | null {
+  if (!trackedSessionId) return null
+  if (properties?.sessionID !== trackedSessionId) return null
+  switch (type) {
+    case "question.asked": {
+      const id = typeof properties?.id === "string" ? properties.id : ""
+      if (!id) return null
+      return {
+        hookEventName: "QuestionAsked",
+        toolUseId: id,
+        questions: Array.isArray(properties?.questions) ? properties.questions : [],
+      }
+    }
+    case "question.replied":
+    case "question.rejected": {
+      // The answered/rejected half names the request as `requestID`, not `id`.
+      const id = typeof properties?.requestID === "string" ? properties.requestID : ""
+      if (!id) return null
+      return {
+        hookEventName: type === "question.replied" ? "QuestionAnswered" : "QuestionRejected",
+        toolUseId: id,
+        questions: [],
+      }
+    }
+    default:
+      return null
+  }
+}
+
 // Wire format is "<ACTION> <pid>\n<JSON payload>" followed by a half-close:
 // the server only dispatches a connection once it has seen EOF. It answers
 // every action with a JSON body *after* the request reached its handler, so a
@@ -474,6 +521,22 @@ export default {
               }
             }
           }
+
+          // Questions are the other thing the kernel publishes that the notch
+          // never heard about. `send` is fire-and-forget and the kernel does
+          // not await this hook, so a slow socket cannot wedge a question
+          // (AGENTS §7.1 item 20).
+          const relay = questionRelay(sessionId, type, envelope?.properties)
+          if (relay) {
+            await send("event-ca", {
+              session_id: sessionId,
+              hook_event_name: relay.hookEventName,
+              tool_use_id: relay.toolUseId,
+              ...(relay.questions.length > 0
+                ? { tool_input: { questions: relay.questions } }
+                : {}),
+            })
+          }
         } catch (e: any) {
           diag(`event threw ${e?.message ?? ""}`)
         }
@@ -558,4 +621,5 @@ export const __test = {
   extractStatusType,
   shouldRelayIdle,
   mayRetryRequest,
+  questionRelay,
 }

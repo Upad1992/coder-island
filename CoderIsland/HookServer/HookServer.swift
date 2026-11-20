@@ -418,6 +418,7 @@ class HookServer {
             // on the other: Claude's AskUserQuestion reaches us as a real
             // `ask` request and must not also become a notice card.
             let isCodeBuddyEvent = action == "event-cb"
+            let isCodeArtsEvent = action == "event-ca"
             let isZcodeEvent = action == "event-zc"
             let isQoderEvent = action == "event-qoder"
             let eventName = json["hook_event_name"] as? String ?? ""
@@ -489,6 +490,31 @@ class HookServer {
                     sessionId: sessionId,
                     toolUseId: HookServer.toolUseId(in: json),
                     fallbackQuestion: "This agent is waiting for you to answer a question"
+                )
+            }
+
+            // CodeArts asks questions inside its own TUI, so the bus event the
+            // plugin relays is the only proof one exists. Read-only card, same
+            // shape as CodeBuddy's: answering needs `client.question.reply`,
+            // which exists only inside the agent process and over no listener
+            // the app could reach (measured 2026-11-20 — the CLI has no TCP
+            // socket in TUI mode). Retiring by the request id the `.replied`
+            // half carries is what keeps a parallel question in the same
+            // session from being dismissed by mistake.
+            if isCodeArtsEvent, eventName == "QuestionAsked" {
+                attachQuestionCard(
+                    fields: toolInput.flatMap { HookServer.questionFields(from: $0) },
+                    sessionId: sessionId,
+                    toolUseId: HookServer.toolUseId(in: json),
+                    fallbackQuestion: "CodeArts is waiting for you to answer a question",
+                    sourceToolName: "question"
+                )
+            } else if isCodeArtsEvent,
+                    eventName == "QuestionAnswered" || eventName == "QuestionRejected" {
+                retireNoticeCards(
+                    sessionId: sessionId,
+                    toolUseId: HookServer.toolUseId(in: json),
+                    reason: "tool-completed"
                 )
             }
 
