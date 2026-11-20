@@ -7,8 +7,9 @@
 
 ## 1. 现在在哪
 
-- 分支 **`fix/codearts-card-volume`**（从 `stable` 切出）。
-  提交：`131f366`（插件修复 + 回归 fixtures）、`03b1e6d`（文档）。未 push、未合并。
+- 本轮（CodeArts 卡量治理 + 会话行状态双修复）**已合并进 `stable` 并打 tag
+  `v0.11-codearts`**（用户对话内明确授权的一次性合并，未 push）。工作分支
+  `fix/codearts-card-volume` 原样保留。
 - **本轮做了什么**：CodeArts 卡量过大（HANDOFF 旧待办第 3 条）已定位为**白发卡**——内核先触发
   `permission.ask` 插件钩子、后评估自己的 ruleset，而 ruleset 本来就放行
   read/glob/grep/webfetch/external_directory(+_read)（≈87% 卡量）。修复在插件
