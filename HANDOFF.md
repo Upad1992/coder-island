@@ -70,7 +70,7 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 | 3 | ~~自由文本答案~~ **顺带实测通过**：它和选项走同一个 `answers` 形状，代码没为它单独改过 | 卡片自定义输入框 → `answerAsk` → `{"answers":[["我不想听 我不想听"]]}`（9ms） | 剩下的只是 CodeArts 载荷本身没有 `multiSelect`，所以没有多选可支持（`docs/known-gaps.md`） |
 | 3b | ~~多问题要不要可作答~~ **用户已决定：保持只读 + 跳回，不改代码**（2026-11-20 深夜） | `questionAskMode` 的 `notify` 分支 | 这是产品决定而不是实现疏漏：卡片一次只收一个答案，多问退回批次 2 的行为，可用且不误导。理由已写进 `docs/known-gaps.md`；将来若要改，先重开决定再动 `AskCardSwiftUI` |
 | 4 | 顺手观察：批次 1 的结构性遗留——accept 与 handler 共用一条串行队列（`HookServer.swift:21`），backlog 128 只是拉大窗口 | `HookServerSocket.swift` | 真会话若仍有 `-> ask` 残留再做 |
-| 5 | **只剩这一步**：合并 `stable` + 打 tag（本分支领先 stable 19 个提交，含批次 1/2/3 三批全部实测通过的改动）。tag 命名跟着现有序列走，最新是 `v0.13-qoder`，本轮建议 `v0.14-codearts-answer` | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
+| 5 | **只剩这一步**：合并 `stable` + 打 tag（提交数以 `git log --oneline stable..HEAD` 为准，本分支含批次 1/2/3 全部实测通过的改动）。tag 命名跟着现有序列走，最新是 `v0.13-qoder`，本轮建议 `v0.14-codearts-answer` | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
 
 批次 3 已钉死的事实（下轮不要重做研究）：
 
