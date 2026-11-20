@@ -248,6 +248,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
+        // Qoder's events are the only proof its GUI sessions exist (ADR 0016),
+        // so they feed a dedicated registry instead of applyHookEvent, which
+        // expects a row the scan has already discovered.
+        server.onQoderLifecycleEvent = { [weak self] eventName, sessionId, cwd, toolName, toolInput, errorMessage in
+            self?.agentManager.applyQoderHookEvent(
+                eventName: eventName,
+                sessionId: sessionId,
+                cwd: cwd,
+                toolName: toolName,
+                toolInput: toolInput,
+                errorMessage: errorMessage
+            )
+        }
+
         // Keep hook scripts & settings.json in sync with the current app version.
         // If the user has the toggle on, re-run install() so any script/matcher
         // changes from an app update take effect without manual toggling.

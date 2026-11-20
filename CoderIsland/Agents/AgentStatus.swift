@@ -11,6 +11,7 @@ enum AgentType: String, CaseIterable, Identifiable {
     case workBuddy = "workbuddy"
     case duMate = "dumate"
     case zcode = "zcode"
+    case qoder = "qoder"
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum AgentType: String, CaseIterable, Identifiable {
         case .workBuddy: return "WorkBuddy"
         case .duMate: return "DuMate"
         case .zcode: return "ZCode"
+        case .qoder: return "Qoder"
         }
     }
 }
@@ -64,6 +66,11 @@ extension AgentType {
     /// ZCode is a GUI whose hooks fire but are answered in its own dialog: we
     /// relay the PermissionRequest as a read-only card and reply "no decision"
     /// immediately, so approve is not offered (ADR 0015).
+    /// Qoder CN is a GUI over the same SDK runtime as its CLI, whose hook
+    /// protocol is Claude-compatible (ADR 0016). Notify + jump is the asked-for
+    /// ceiling: the PermissionRequest hook can in principle carry a decision,
+    /// but that path is unverified against the GUI, so approve stays off until
+    /// it is measured.
     var capabilities: Set<AgentCapability> {
         switch self {
         case .claudeCode: return [.notify, .approve, .jump]
@@ -74,6 +81,7 @@ extension AgentType {
         case .workBuddy: return [.notify, .jump]
         case .duMate: return [.notify, .jump]
         case .zcode: return [.notify, .jump]
+        case .qoder: return [.notify, .jump]
         }
     }
 }

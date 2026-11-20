@@ -89,6 +89,12 @@ struct PermissionBannerView: View {
             // already open in the app, so removing the card changes nothing
             // there. Answered requests retire on their own via PostToolUse.
             return "Close this card — ZCode's own prompt stays open in the app"
+        case .qoder:
+            // Qoder's PermissionRequest hook blocks until something answers it;
+            // dropping our card just moves the question back into the GUI's own
+            // chat, same shape as CodeBuddy (its dialog appears only after we
+            // decline to decide).
+            return "Close this card — Qoder then shows its own prompt in the chat"
         }
     }
 

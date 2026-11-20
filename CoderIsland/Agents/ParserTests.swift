@@ -1178,6 +1178,73 @@ enum ParserTests {
                     && cb.contains("run it without rtk")
                     && !claude.contains("The user denied this tool call")
                     && claude.contains("\"message\":\"run it without rtk\"")
+            },
+            LogicTestCase(
+                "Qoder install keeps the user's own hooks",
+                note: "the plugin list already lives in the same settings file; only our entries may change"
+            ) {
+                let userCommand = "bash ~/.qoder-cn/hooks/notify-phone.sh arm"
+                let existing: [String: Any] = [
+                    "PreToolUse": [[
+                        "matcher": "Bash",
+                        "hooks": [["type": "command", "command": userCommand] as [String: Any]],
+                    ]],
+                ]
+
+                let merged = HookInstaller.mergingQoderHooks(
+                    into: existing,
+                    permissionCommand: "/x/coder-island-qoder-permission",
+                    eventCommand: "/x/coder-island-qoder-event"
+                )
+                let preToolEntries = merged["PreToolUse"] as? [[String: Any]] ?? []
+                let permissionEntries = merged["PermissionRequest"] as? [[String: Any]] ?? []
+                let preserved = (preToolEntries.first?["hooks"] as? [[String: Any]])?
+                    .first?["command"] as? String
+
+                // The user's matcher-shaped entry stays first and untouched;
+                // our catch-all is appended after it. PermissionRequest gets a
+                // single entry with no matcher — Qoder's matcher is an optional
+                // tool-name regex, so omission is the documented catch-all.
+                return preToolEntries.count == 2
+                    && preserved == userCommand
+                    && (preToolEntries[1]["matcher"] as? String) == "*"
+                    && permissionEntries.count == 1
+                    && permissionEntries[0]["matcher"] == nil
+                    && HookInstaller.isCoderIslandEntry(permissionEntries[0])
+            },
+            LogicTestCase(
+                "Qoder install is idempotent",
+                note: "install() runs on every launch; entries must not accumulate"
+            ) {
+                let once = HookInstaller.mergingQoderHooks(
+                    into: [:],
+                    permissionCommand: "/x/coder-island-qoder-permission",
+                    eventCommand: "/x/coder-island-qoder-event"
+                )
+                let twice = HookInstaller.mergingQoderHooks(
+                    into: once,
+                    permissionCommand: "/x/coder-island-qoder-permission",
+                    eventCommand: "/x/coder-island-qoder-event"
+                )
+                let permissionCount = (twice["PermissionRequest"] as? [[String: Any]])?.count ?? -1
+                let eventCounts = HookInstaller.qoderEventHookNames.map {
+                    (twice[$0] as? [[String: Any]])?.count ?? -1
+                }
+                return permissionCount == 1 && eventCounts.allSatisfy { $0 == 1 }
+            },
+            LogicTestCase(
+                "Qoder denial wording follows Claude's shape",
+                note: "the hook protocol is Claude-compatible, so the reason is appended, not substituted"
+            ) {
+                let qoder = HookServer.buildPermissionHookOutput(
+                    decision: .deny,
+                    suggestion: nil,
+                    message: "run it without rtk",
+                    origin: .qoder
+                )
+                return !qoder.contains("The user denied this tool call")
+                    && qoder.contains("\"message\":\"run it without rtk\"")
+                    && qoder.contains("\"hookEventName\":\"PermissionRequest\"")
             }
         ]
     }

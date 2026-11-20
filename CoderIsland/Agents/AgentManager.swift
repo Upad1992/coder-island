@@ -362,6 +362,13 @@ class AgentManager: ObservableObject {
             activeSessions.append(contentsOf: zcodeRows)
             activeIds.formUnion(zcodeRows.map { $0.id })
 
+            // No filesystem or process source either: the GUI writes no
+            // transcript and there is one app process for many chats. Rows
+            // come from the hook-event registry, see `applyQoderHookEvent`.
+            let qoderSessions = self.scanQoderSessions()
+            activeSessions.append(contentsOf: qoderSessions)
+            activeIds.formUnion(qoderSessions.map { $0.id })
+
             DispatchQueue.main.async {
                 for session in activeSessions {
                     session.completionMarker = self.stableCompletionMarker(for: session)
@@ -439,8 +446,11 @@ class AgentManager: ObservableObject {
                             // the only source, a hook never contradicts it.
                             // DuMate likewise: the opencode database is the only
                             // place its question and turn state exist.
+                            // Qoder joins them: the hook-event registry is the
+                            // only place its GUI state exists, and a resumed
+                            // chat legitimately walks .justFinished → .running.
                             if session.agentType == .trae || session.agentType == .workBuddy
-                                || session.agentType == .duMate {
+                                || session.agentType == .duMate || session.agentType == .qoder {
                                 if session.status.isRecentlyFinished,
                                    incomingCompletionMarker != nil,
                                    self.sessions[idx].acknowledgedCompletionMarker == incomingCompletionMarker {
@@ -2126,6 +2136,154 @@ class AgentManager: ObservableObject {
             ))
         }
         return sessions
+    }
+
+    // MARK: - Qoder (GUI, hook-fed registry — ADR 0016)
+
+    /// One Qoder session as reported by its hook events. The GUI writes no
+    /// transcript a scanner could poll and one app process serves many chats,
+    /// so this registry — filled by `applyQoderHookEvent` — is the only place
+    /// its state exists (ADR 0016).
+    private struct QoderSessionReport {
+        var cwd: String?
+        var status: AgentStatus
+        var subtitle: String?
+        var completionMarker: String?
+        var lastActivityAt: Date
+    }
+
+    /// Hook events arrive on the main queue (socket callback), the scan reads
+    /// on a utility queue — same shape as the CodeArts registry.
+    private var qoderSessions: [String: QoderSessionReport] = [:]
+
+    /// Recorded for every Qoder hook event. Runs on the main queue. The Stop
+    /// sound plays here, not in the scan: the registry markers carry the
+    /// `hook-stop:` prefix, which the merge layer treats as "sound already
+    /// played" — the same contract the Claude/CodeBuddy hook path uses.
+    func applyQoderHookEvent(
+        eventName: String,
+        sessionId: String,
+        cwd: String?,
+        toolName: String?,
+        toolInput: [String: Any]?,
+        errorMessage: String?
+    ) {
+        guard !sessionId.isEmpty, sessionId != "unknown" else { return }
+
+        var report = qoderSessions[sessionId] ?? QoderSessionReport(
+            cwd: cwd, status: .idle, subtitle: nil, completionMarker: nil, lastActivityAt: Date()
+        )
+        // The first event for a session may not carry a useful cwd; fill it in
+        // whenever one arrives, but never overwrite an existing value — cwd is
+        // stable for the life of the session.
+        if report.cwd == nil || report.cwd?.isEmpty == true, let cwd, !cwd.isEmpty {
+            report.cwd = cwd
+        }
+        report.lastActivityAt = Date()
+
+        switch eventName {
+        case "UserPromptSubmit":
+            report.status = .running
+            report.subtitle = "Thinking..."
+            report.completionMarker = nil
+        case "PreToolUse":
+            if let toolName, !toolName.isEmpty {
+                report.status = .running
+                report.subtitle = describeToolUsage(tool: toolName, input: toolInput)
+            }
+        case "PostToolUse":
+            report.status = .running
+        case "PostToolUseFailure":
+            report.status = .running
+            report.subtitle = toolName.map { "Error: \($0)" } ?? "Tool error"
+        case "Stop":
+            let wasActive = report.status.isActive
+            report.status = .justFinished
+            report.completionMarker = "hook-stop:\(sessionId):\(Date().timeIntervalSince1970)"
+            if wasActive {
+                SoundManager.shared.playTaskComplete()
+            }
+        case "StopFailure":
+            report.status = .error
+            if let msg = errorMessage, !msg.isEmpty {
+                report.subtitle = "Stop failed: \(msg)"
+            } else {
+                report.subtitle = "Stop failed"
+            }
+        default:
+            // Unknown event names (Qoder adds them between releases) still
+            // refresh the activity timestamp above, which keeps a live row
+            // from ageing out mid-use.
+            break
+        }
+
+        let isNew = qoderSessions[sessionId] == nil
+        qoderSessions[sessionId] = report
+        if isNew {
+            debugLog("[Qoder] session appeared id=\(sessionId.prefix(8)) cwd=\(cwd ?? "nil")")
+        }
+        // The scan runs on its own timer; nudge it so the row shows up now
+        // instead of up to three seconds later.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.scanForSessions()
+        }
+    }
+
+    /// Builds rows from the hook-event registry and prunes it. A session the
+    /// GUI stopped reporting ages out of both the list and the registry, so a
+    /// hundred old chats never accumulate.
+    private func scanQoderSessions() -> [AgentSession] {
+        let now = Date()
+        // A finished turn stays on the card for ten minutes, then the session
+        // is dropped — same window as Trae (ADR 0004).
+        let staleAfter: TimeInterval = 600
+        // A `running` row left behind by a dead GUI or a machine sleep should
+        // not show up as live work hours later.
+        let liveWindow: TimeInterval = 1800
+
+        var result: [AgentSession] = []
+        // Snapshot first: pruning inside a live dictionary iteration would
+        // crash. The copy is cheap — COW, and most scans prune nothing.
+        let entries = qoderSessions
+        for (sessionId, report) in entries {
+            let idle = now.timeIntervalSince(report.lastActivityAt)
+            // Prune entries nobody has touched for a full live window.
+            if idle >= liveWindow {
+                qoderSessions.removeValue(forKey: sessionId)
+                continue
+            }
+
+            let status: AgentStatus
+            switch report.status {
+            case .running, .waiting:
+                status = report.status
+            case .justFinished, .error:
+                guard idle < staleAfter else { continue }
+                status = report.status
+            default:
+                // An idle GUI chat between turns: show it while it is recent,
+                // drop it once it has been quiet for a while — Trae's model.
+                guard idle < staleAfter else { continue }
+                status = .idle
+            }
+
+            // Missing cwd is expected for a session whose first event carried
+            // no path; degrade to a bare name instead of dropping the row.
+            let name = report.cwd.map { ($0 as NSString).lastPathComponent } ?? "Qoder"
+
+            result.append(AgentSession(
+                id: "qoder-\(sessionId)",
+                agentType: .qoder,
+                pid: 0,
+                taskName: name,
+                subtitle: report.subtitle,
+                status: status,
+                terminalApp: "Qoder CN",
+                workingDirectory: report.cwd,
+                completionMarker: report.completionMarker
+            ))
+        }
+        return result
     }
 
     // MARK: - Codex

@@ -29,6 +29,11 @@ class HookInstaller {
     /// as Claude's, the same way `event-cb` works for CodeBuddy.
     private let zcodePermissionScript = "coder-island-zc-permission"
     private let zcodeEventScript = "coder-island-zc-event"
+    /// Qoder's launchers (`permission-qoder` / `event-qoder`). Same wire shape
+    /// as every other platform; the action name is the only thing that tells
+    /// the app which agent is calling (ADR 0016).
+    private let qoderPermissionScript = "coder-island-qoder-permission"
+    private let qoderEventScript = "coder-island-qoder-event"
     private let statusLineScript = "coder-island-statusline"
 
     /// Cache directory for statusLine data (rate limits etc.)
@@ -125,6 +130,29 @@ class HookInstaller {
             .appendingPathComponent(".zcode/cli/config.json")
     }
 
+    /// Qoder lifecycle events we subscribe to (ADR 0016). Its hook system is
+    /// Claude-shaped (bundled `hook-config` skill + Zod schemas in the worker
+    /// runtime), so the names are Claude's. `Notification` is left out on
+    /// purpose: Qoder's own idle/completion tips would only duplicate what
+    /// `Stop` already gives us, and unlike Claude we have no transcript-path
+    /// question fallback that needs it.
+    static let qoderEventHookNames: [String] = [
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop",
+        "StopFailure",
+    ]
+
+    /// Qoder keeps its hooks in the same settings file as everything else
+    /// (plugins…), so this path must be merged into, never overwritten —
+    /// same rule as CodeBuddy. The CN product uses `~/.qoder-cn`; the global
+    /// one would be `~/.qoder` (both verified in the worker runtime).
+    private var qoderSettingsFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".qoder-cn/settings.json")
+    }
+
     private init() {}
 
     /// Bash snippet injected at the top of every generated hook script.
@@ -171,6 +199,7 @@ class HookInstaller {
         registerInCodexSettings()
         registerInCodeBuddySettings()
         registerInZcodeConfig()
+        registerInQoderSettings()
     }
 
     private func createHookScripts() {
@@ -238,6 +267,22 @@ class HookInstaller {
         exit 0
         """
 
+        let qoderPermissionContent = """
+        #!/bin/bash
+        # Coder Island - Qoder Permission Hook (launcher)
+        \(Self.appGuard)
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" permission-qoder "$PPID"
+        exit 0
+        """
+
+        let qoderEventContent = """
+        #!/bin/bash
+        # Coder Island - Qoder Lifecycle Event Relay (launcher)
+        \(Self.appGuard)
+        exec "$_CI_APP/Contents/Helpers/coder-island-hook" event-qoder "$PPID"
+        exit 0
+        """
+
         // StatusLine script: Claude Code calls this on every assistant
         // message with JSON on stdin containing rate_limits. We extract
         // and cache it so the app can read usage without spawning a
@@ -269,6 +314,8 @@ class HookInstaller {
         let codebuddyEventPath = hookDir.appendingPathComponent(codebuddyEventScript)
         let zcodePermissionPath = hookDir.appendingPathComponent(zcodePermissionScript)
         let zcodeEventPath = hookDir.appendingPathComponent(zcodeEventScript)
+        let qoderPermissionPath = hookDir.appendingPathComponent(qoderPermissionScript)
+        let qoderEventPath = hookDir.appendingPathComponent(qoderEventScript)
         let statusLinePath = hookDir.appendingPathComponent(statusLineScript)
 
         try? permissionContent.write(to: permissionPath, atomically: true, encoding: .utf8)
@@ -278,6 +325,8 @@ class HookInstaller {
         try? codebuddyEventContent.write(to: codebuddyEventPath, atomically: true, encoding: .utf8)
         try? zcodePermissionContent.write(to: zcodePermissionPath, atomically: true, encoding: .utf8)
         try? zcodeEventContent.write(to: zcodeEventPath, atomically: true, encoding: .utf8)
+        try? qoderPermissionContent.write(to: qoderPermissionPath, atomically: true, encoding: .utf8)
+        try? qoderEventContent.write(to: qoderEventPath, atomically: true, encoding: .utf8)
         try? statusLineContent.write(to: statusLinePath, atomically: true, encoding: .utf8)
 
         chmod(permissionPath.path, 0o755)
@@ -287,6 +336,8 @@ class HookInstaller {
         chmod(codebuddyEventPath.path, 0o755)
         chmod(zcodePermissionPath.path, 0o755)
         chmod(zcodeEventPath.path, 0o755)
+        chmod(qoderPermissionPath.path, 0o755)
+        chmod(qoderEventPath.path, 0o755)
         chmod(statusLinePath.path, 0o755)
 
         debugLog("[HookInstaller] Scripts installed at \(hookDir.path)")
@@ -483,6 +534,7 @@ class HookInstaller {
         unregisterFromCodexSettings()
         unregisterFromCodeBuddySettings()
         unregisterFromZcodeConfig()
+        unregisterFromQoderSettings()
     }
 
     // MARK: - Codex hook registration
@@ -734,6 +786,39 @@ class HookInstaller {
         }
     }
 
+    // MARK: - Qoder hook registration
+
+    /// Merge Coder Island's hooks into `~/.qoder-cn/settings.json` (ADR 0016).
+    ///
+    /// Same read-modify-write discipline as CodeBuddy: everything we don't own
+    /// is preserved verbatim, our entries are replaced (not appended) so
+    /// repeated installs never accumulate.
+    private func registerInQoderSettings() {
+        let url = qoderSettingsFileURL
+
+        var root: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            root = existing
+        }
+
+        root["hooks"] = HookInstaller.mergingQoderHooks(
+            into: root["hooks"] as? [String: Any] ?? [:],
+            permissionCommand: hookDir.appendingPathComponent(qoderPermissionScript).path,
+            eventCommand: hookDir.appendingPathComponent(qoderEventScript).path
+        )
+
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        do {
+            try SettingsFileStore.writeValidatedJSON(data, to: url)
+            debugLog("[HookInstaller] Qoder hooks registered in \(url.path)")
+        } catch {
+            debugLog("[HookInstaller] Qoder settings write failed: \(error)")
+        }
+    }
+
     /// Remove only Coder Island's entries, leaving the user's own hooks and
     /// every other settings key alone. `hooks.enabled` is deliberately left
     /// untouched: the user or a plugin may rely on it, and `enabled: true`
@@ -837,6 +922,83 @@ class HookInstaller {
         }
 
         hooks["events"] = events
+        return hooks
+    }
+
+    /// Remove only Coder Island's entries, leaving the user's own hooks and
+    /// every other settings key alone.
+    private func unregisterFromQoderSettings() {
+        let url = qoderSettingsFileURL
+        guard let data = try? Data(contentsOf: url),
+              var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var hooks = root["hooks"] as? [String: Any] else { return }
+
+        for key in HookInstaller.qoderEventHookNames + ["PermissionRequest"] {
+            guard var entries = hooks[key] as? [[String: Any]] else { continue }
+            entries.removeAll { HookInstaller.isCoderIslandEntry($0) }
+            if entries.isEmpty { hooks.removeValue(forKey: key) } else { hooks[key] = entries }
+        }
+
+        if hooks.isEmpty { root.removeValue(forKey: "hooks") } else { root["hooks"] = hooks }
+
+        guard let writeData = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        do {
+            try SettingsFileStore.writeValidatedJSON(writeData, to: url)
+            debugLog("[HookInstaller] Qoder hooks removed from \(url.path)")
+        } catch {
+            debugLog("[HookInstaller] Qoder settings write failed: \(error)")
+        }
+    }
+
+    /// Pure merge step, split out so the regression tests can prove the user's
+    /// existing hooks survive an install and that a second install is a no-op.
+    ///
+    /// `PermissionRequest` gets a single catch-all entry without a matcher:
+    /// Qoder's `matcher` is a tool-name regex and the field is optional, so an
+    /// omitted matcher is the documented catch-all. A tool whitelist (the shape
+    /// used for Claude) is wrong here for the same reason it is wrong on
+    /// CodeBuddy — Qoder ships more tools than any fixed list and adds them
+    /// between releases, so a whitelist silently drops prompts.
+    ///
+    /// Event entries carry `matcher: "*"` only for the matcher-aware events
+    /// (PreToolUse / PostToolUse), matching the shape used for Codex.
+    static func mergingQoderHooks(
+        into existing: [String: Any],
+        permissionCommand: String,
+        eventCommand: String
+    ) -> [String: Any] {
+        var hooks = existing
+
+        let permissionHook: [String: Any] = [
+            "type": "command",
+            "command": permissionCommand,
+            // Must outlast the user's TTL (slider max 300) — see registerInClaudeSettings.
+            "timeout": 600,
+        ]
+        let eventHook: [String: Any] = [
+            "type": "command",
+            "command": eventCommand,
+            "timeout": 5,
+        ]
+
+        var permissionEntries = hooks["PermissionRequest"] as? [[String: Any]] ?? []
+        permissionEntries.removeAll { isCoderIslandEntry($0) }
+        permissionEntries.append(["hooks": [permissionHook]])
+        hooks["PermissionRequest"] = permissionEntries
+
+        for key in qoderEventHookNames {
+            var entries = hooks[key] as? [[String: Any]] ?? []
+            entries.removeAll { isCoderIslandEntry($0) }
+            var entry: [String: Any] = ["hooks": [eventHook]]
+            if key == "PreToolUse" || key == "PostToolUse" {
+                entry["matcher"] = "*"
+            }
+            entries.append(entry)
+            hooks[key] = entries
+        }
+
         return hooks
     }
 

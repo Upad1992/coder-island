@@ -103,6 +103,9 @@ struct AgentRowView: View {
                     case .zcode:
                         GlyphPixelChar(glyph: .zcode, isAnimating: isActive, colorOverride: waitingColor)
                             .opacity(isDimmed ? 0.5 : 1)
+                    case .qoder:
+                        GlyphPixelChar(glyph: .qoder, isAnimating: isActive, colorOverride: waitingColor)
+                            .opacity(isDimmed ? 0.5 : 1)
                     }
                     // Row-scoped effect: only fire when the event's sessionId
                     // matches this row. nil userInfo sessionId also matches
@@ -303,6 +306,7 @@ struct SessionStatusIndicator: View {
         case .workBuddy:  return AgentGlyph.workBuddy.idleColor
         case .duMate:     return AgentGlyph.duMate.idleColor
         case .zcode:      return AgentGlyph.zcode.idleColor
+        case .qoder:      return AgentGlyph.qoder.idleColor
         }
     }
 
@@ -846,7 +850,7 @@ struct CodexPixelChar: View {
 
 // MARK: - Shared glyph sprites
 
-/// Pixel data for the five brand-tinted agents. Every glyph is 7×7 and
+/// Pixel data for the six brand-tinted agents. Every glyph is 7×7 and
 /// single-colour, so identity has to survive on silhouette alone at 13–16 pt.
 ///
 /// Eyes come in two flavours and the blink below has to know which:
@@ -860,6 +864,7 @@ enum AgentGlyph: Equatable {
     case workBuddy
     case duMate
     case zcode
+    case qoder
 
     /// Filled cells. Everything absent is transparent, which is how eyes and
     /// mouths read — PixelCharEngine paints one colour and nothing else.
@@ -939,6 +944,20 @@ enum AgentGlyph: Equatable {
                 (0,5),(1,5),
                 (0,6),(1,6),(2,6),(3,6),(4,6),(5,6),(6,6),
             ]
+        case .qoder:
+            // Capital Q: the same ring duMate's D stays clear of, plus the
+            // tail that makes it a Q. The ring's bottom-right corner is
+            // erased and the tail stroke (5,5)→(6,6) breaks out through that
+            // gap — without the gap the tail would read as a smudged O.
+            return [
+                (1,0),(2,0),(3,0),(4,0),(5,0),
+                (0,1),(1,1),(5,1),(6,1),
+                (0,2),(6,2),
+                (0,3),(6,3),
+                (0,4),(6,4),
+                (0,5),(1,5),(4,5),(5,5),(6,5),
+                (1,6),(2,6),(3,6),(6,6),
+            ]
         }
     }
 
@@ -948,7 +967,7 @@ enum AgentGlyph: Equatable {
         case .codeBuddy: return [(2,3),(4,3)]
         case .trae:      return [(2,2),(4,2),(2,3),(4,3)]
         case .workBuddy: return [(1,3),(2,3),(4,3),(5,3)]
-        case .codeArts, .duMate, .zcode: return []
+        case .codeArts, .duMate, .zcode, .qoder: return []
         }
     }
 
@@ -966,6 +985,7 @@ enum AgentGlyph: Equatable {
         case .workBuddy: return Color(red: 0.91, green: 0.58, blue: 0.29)
         case .duMate:    return Color(red: 0.88, green: 0.42, blue: 0.62)
         case .zcode:     return Color(red: 0.95, green: 0.78, blue: 0.28)
+        case .qoder:     return Color(red: 0.36, green: 0.42, blue: 0.92)
         }
     }
 }
