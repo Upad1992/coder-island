@@ -29,13 +29,17 @@ ZCode Desktop 是 GUI agent（`dev.zcode.app`），但与 Trae / WorkBuddy 不�
 |---|---|---|
 | 七种事件名 / matcher / enabled 默认关 / 60s 默认超时 / inline 执行 | documented | ZCode 客户端 hook 文档（zcode-guide diagnosing-hooks skill） |
 | `PreToolUse` 真实触发、带 `tool_input`/`tool_use_id` | measured | 本机 2026-10-21（AGENTS.md §7.1 第 11 条） |
-| `PermissionRequest` 的 payload 形状、`{}` 回复是否等于放行 | **未验证** | 首个真实 payload 会落到 `hook-payloads.log`（`permission-zc` 已挂 dump） |
+| `PermissionRequest` 的 payload 形状 | **measured** | 本机 2026-11-20：snake/camel 双份键（`session_id`+`sessionId`、`tool_name`+`toolName`、`tool_use_id`+`toolCallId`），带 `cwd`、`mode`、`transcript_path`，无 `permission_suggestions` |
+| `{}` 回复 ≠ 放行 | **measured** | 本机 2026-11-20：AskUserQuestion 触发后 ZCode 仍弹自己的对话框（用户肉眼确认），工具 33s 后才执行 |
+| 会话行 / 撤卡 / 跳回 / Stop→完成通知 | **measured** | 本机 2026-11-20：`Retire reason=tool-completed age=33s`；点卡跳回；`Stop` 在 turn 真正结束时触发 |
+| 排队消息不算新 turn | **measured** | agent 未结束时提交的下一条消息：无 `UserPromptSubmit`、无 `Stop`；turn 真正结束后两者才出现 |
+| 压缩会话以一次性 sid 广播 `SessionStart` | **measured** | 本机 2026-11-20：两条 SessionStart（不同 sid）两秒内到达、后续零事件，各产生一行幻影行 → 84c27a0 修复：SessionStart 不建行 |
 | 配置文件 `~/.zcode/cli/config.json` 结构、`hooks.events.{}` | measured | 本机读取（2026-11-19） |
 
-**未验证项里有一条红线**：如果 `PermissionRequest` hook 回 `{}`（exit 0、无输出）被 ZCode 解释为
-「放行」而不是「无决定→走原生弹窗」，那就等于每装一个 hook 自动批准所有权限——不可接受。
-验收时必须先在一个真实权限请求上确认 ZCode 仍然弹出它自己的对话框；若被解释为放行，
-停用 `PermissionRequest` hook（回退为不接权限通知），并在此 ADR 补记。
+**红线（第 4 条）已实测闭环**：`{}` 被解释为「无决定」，ZCode 走自己的原生弹窗，不存在自动放行
+表面。补充测得：本机 yolo 模式下普通 Bash（含 home 目录写入）**根本不产生 `PermissionRequest`**
+——权限卡只出现在真正需要用户介入的时刻（如提问），这正是通知卡的适用场景；hook 无从放行
+不存在的东西。
 
 ## 实现
 
@@ -59,15 +63,22 @@ ZCode Desktop 是 GUI agent（`dev.zcode.app`），但与 Trae / WorkBuddy 不�
 ## Consequences
 
 - 整条链路依赖 ZCode hook 文档描述的事件语义。一个升级如果改名事件、改 payload 键或改
-  `{}` 的含义，表现为「ZCode 再也不通知」或更糟（见上面的红线段）。`permission-zc` 的
-  payload 有 dump，ingress 日志有逐事件 trace，排查从这两处进。
+  `{}` 的含义，表现为「ZCode 再也不通知」或更糟。`permission-zc` 的 payload 有 dump，
+  ingress 日志有逐事件 trace，排查从这两处进。payload 形状已实测（见证据表），
+  键名双份冗余，camelCase/snake_case 解析都有余量。
 - hook 是行唯一的存在证明：用户开着 ZCode 会话但 30 分钟无事件，行会消失（与 Trae 的
   30 分钟活动窗同一取舍）。GUI 会话空闲时不响完成通知也源于此——事件驱动模型里
-  没有事件就没有通知。
+  没有事件就没有通知。实测补充：**排队消息不结束 turn**——agent 未结束时用户提交的
+  下一条消息不产生 `UserPromptSubmit`/`Stop`，turn 真正结束才有完成通知。
 - `PermissionRequest` 不带 matcher（全工具匹配）：ZCode 的工具集会增长，白名单会静默漏
   （CodeBuddy 的同类教训）。代价是权限请求可能比预期多，但只读卡+5s 即回，成本可控。
-- 首个真实 payload 到手前，`session_id` / `cwd` 键名按 Claude 形状假设（snake_case，
-  兼容 camelCase）。dump 会验证。
+  yolo 模式下普通工具调用不产生 `PermissionRequest`，卡片量天然收敛。
+- **`SessionStart` 不建行**（84c27a0）：压缩会话的一次性 sid 广播只会留下幻影行。
+  真实会话的第一条实质事件（UserPromptSubmit / PostToolUse / PermissionRequest /
+  Stop）才建行——恰好也是行开始有意义的时刻。若将来发现某类真实会话只有
+  `SessionStart`（例如用户打开会话后一句话不说），行会延迟到它第一次活动为止，
+  属可接受降级。
+- 「跳到对应会话」未做，ZCode 无已验证的定位手段；用户已同意放弃。
 - **重新评估的触发条件**：ZCode 出现可验证的决策回传 schema（`updatedPermissions` /
   `permissionDecision`）→ 补原地审批；ZCode 提供会话级跳转手段（AX 树 / URL scheme）→
-  补精确跳回；`{}` 被解释为放行 → 停用 `PermissionRequest` hook。
+  补精确跳回；`{}` 被解释为放行 → 停用 `PermissionRequest` hook（实测已排除）。
