@@ -1948,9 +1948,40 @@ class AgentManager: ObservableObject {
 
     /// Recorded by the CodeArts plugin's heartbeat. Runs on the main queue
     /// because it is driven by a socket callback, not by the scan pass.
+    /// The session ids this process used to own, now that a different id has
+    /// arrived from it. Pure so ParserTests can pin the rule: the plugin follows
+    /// `/new`, so the id it left behind must stop being a row at once instead of
+    /// waiting out the 300s report TTL.
+    static func replacedCodeArtsSessionIds(
+        incoming sessionId: String,
+        pid: Int32,
+        owned: [(id: String, pid: Int32)]
+    ) -> [String] {
+        owned.filter { $0.id != sessionId && $0.pid == pid }.map(\.id)
+    }
+
     func registerCodeArtsSession(sessionId: String, pid: Int32, cwd: String?) {
         guard !sessionId.isEmpty, sessionId != "unknown", pid > 0 else { return }
         let isNew = codeArtsRegistryQueue.sync { () -> Bool in
+            // One CodeArts process has one live session. `/new` starts another
+            // top-level session in the same process and the plugin follows it
+            // (`resolveSessionBinding` in coder-island.ts), so the previous id
+            // stops beating and its row would otherwise sit on screen for the
+            // whole 300s TTL — measured 2026-11-20, three `/new` presses left
+            // four rows, one of them frozen at `running` because the session it
+            // belonged to was interrupted mid-task and would never emit idle.
+            let replaced = AgentManager.replacedCodeArtsSessionIds(
+                incoming: sessionId,
+                pid: pid,
+                owned: codeArtsSessions.map { (id: $0.key, pid: $0.value.pid) }
+            )
+            for id in replaced {
+                codeArtsSessions.removeValue(forKey: id)
+                islandTrace(
+                    "codearts-session-replaced",
+                    "dropped=\(id) incoming=\(sessionId) pid=\(pid)"
+                )
+            }
             let fresh = codeArtsSessions[sessionId] == nil
             codeArtsSessions[sessionId] = CodeArtsSessionReport(
                 pid: pid, cwd: cwd, reportedAt: Date()

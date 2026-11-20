@@ -655,6 +655,36 @@ enum ParserTests {
                 HookServerSocket.readAction(n: 120, err: 0, expired: true) == .accumulate(120)
             },
             LogicTestCase(
+                "/new in the same process retires the previous session's row",
+                note: "three /new presses left four rows, one frozen at running (measured 2026-11-20)"
+            ) {
+                AgentManager.replacedCodeArtsSessionIds(
+                    incoming: "ses_b",
+                    pid: 15805,
+                    owned: [(id: "ses_a", pid: 15805), (id: "ses_c", pid: 15805)]
+                ) == ["ses_a", "ses_c"]
+            },
+            LogicTestCase(
+                "Another CodeArts process keeps its own row",
+                note: "two terminals, two CodeArts instances — each pid owns its row"
+            ) {
+                AgentManager.replacedCodeArtsSessionIds(
+                    incoming: "ses_b",
+                    pid: 15805,
+                    owned: [(id: "ses_other", pid: 92308)]
+                ).isEmpty
+            },
+            LogicTestCase(
+                "A heartbeat for the tracked session removes nothing",
+                note: "this runs on every announce; it must not drop the live row"
+            ) {
+                AgentManager.replacedCodeArtsSessionIds(
+                    incoming: "ses_a",
+                    pid: 15805,
+                    owned: [(id: "ses_a", pid: 15805)]
+                ).isEmpty
+            },
+            LogicTestCase(
                 "CodeBuddy PreToolUse payload alone yields a question card",
                 note: "measured 2026-10-21: tool_use_id + full questions array, so the transcript is no longer the source"
             ) {
