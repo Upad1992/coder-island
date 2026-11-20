@@ -19,6 +19,7 @@ const {
   shouldRelayIdle,
   mayRetryRequest,
   questionRelay,
+  resolveSessionBinding,
 } = __test
 
 const G = [
@@ -269,6 +270,59 @@ expect(
   "unrelated bus event relays nothing",
   questionRelay("ses_main", "session.status", { sessionID: "ses_main", status: { type: "busy" } }),
   null
+)
+
+// ── which session the plugin follows (the /new bug, 2026-11-20) ────────────
+//
+// Measured: one CodeArts process published `session.created` twice (the tally
+// in the heartbeat line), the second being the user's `/new`. The lock on the
+// first meant every later question/busy/idle of the live session was filtered
+// out and the notch stopped showing anything. Child sessions are created with
+// `parentID:"ses_silent"` (drained from the binary), which is what separates
+// the two cases.
+
+expect(
+  "first top-level create binds",
+  resolveSessionBinding(null, "session.created", { info: { id: "ses_a" } }),
+  "ses_a"
+)
+// `/new` — no parent, so the plugin must move to the live session.
+expect(
+  "top-level create after /new rebinds",
+  resolveSessionBinding("ses_a", "session.created", { info: { id: "ses_b" } }),
+  "ses_b"
+)
+// The shapes the binary actually produces for background work.
+expect(
+  "Auto-Memory child never takes over",
+  resolveSessionBinding("ses_a", "session.created", {
+    info: { id: "ses_child", parentID: "ses_silent", title: "Auto-Memory Extraction" },
+  }),
+  "ses_a"
+)
+expect(
+  "Auto-Dream child never takes over",
+  resolveSessionBinding("ses_a", "session.created", {
+    info: { id: "ses_child2", parentID: "ses_silent", title: "Auto-Dream Consolidation" },
+  }),
+  "ses_a"
+)
+// A child's ordinary events must not move the binding either.
+expect(
+  "child session idle keeps the tracked session",
+  resolveSessionBinding("ses_a", "session.idle", { sessionID: "ses_child" }),
+  "ses_a"
+)
+// Attached mid-session: nothing tracked yet, so adopt whoever is talking.
+expect(
+  "untracked plugin adopts the live session",
+  resolveSessionBinding(null, "message.updated", { sessionID: "ses_a" }),
+  "ses_a"
+)
+expect(
+  "event naming no session changes nothing",
+  resolveSessionBinding("ses_a", "session.updated", {}),
+  "ses_a"
 )
 
 console.log(failures === 0 ? "\nall fixtures passed" : `\n${failures} fixture(s) FAILED`)

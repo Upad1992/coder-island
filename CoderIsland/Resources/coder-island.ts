@@ -87,6 +87,36 @@ function shouldRelayIdle(
   )
 }
 
+/// Which session the plugin should follow, after one bus event.
+///
+/// Two kinds of new session arrive on the same process' bus and they must be
+/// treated oppositely:
+///   - a CHILD session, created by the kernel for background work. Drained
+///     from the 26.11.11 binary: `.create({parentID:"ses_silent",
+///     title:"Auto-Memory Extraction"})` and the same shape for
+///     "Auto-Dream Consolidation". It must never take over — that is
+///     AGENTS §7.1 item 26.
+///   - a TOP-LEVEL session, which in one running process means the user typed
+///     `/new`. Measured 2026-11-20: the plugin stayed locked to the pre-`/new`
+///     id, so every question, busy and idle of the live session was filtered
+///     out by the sessionID checks and the notch went deaf.
+/// So: re-bind on a parentless `session.created`, never on anything with a
+/// parent, and adopt whatever session is talking when nothing is tracked yet.
+///
+/// Pure, so the rule is fixture-tested without a kernel.
+function resolveSessionBinding(
+  tracked: string | null,
+  type: string,
+  properties: any
+): string | null {
+  const id = extractSessionId(properties)
+  if (!id) return tracked
+  const parentID = properties?.info?.parentID
+  if (typeof parentID === "string" && parentID.length > 0) return tracked
+  if (type === "session.created") return id
+  return tracked ?? id
+}
+
 /// What the app needs to draw or retire a question card, from one bus event.
 ///
 /// CodeArts asks questions inside its own TUI and publishes them on the bus as
@@ -452,13 +482,15 @@ export default {
 
           eventCounts[type] = (eventCounts[type] ?? 0) + 1
 
-          if (!sessionId) {
-            sessionId = extractSessionId(envelope?.properties)
-            if (sessionId) {
-              diag(`session resolved id=${sessionId} from=${type}`)
-              await announce(true)
-            }
-          } else {
+          const nextSession = resolveSessionBinding(sessionId, type, envelope?.properties)
+          if (nextSession && nextSession !== sessionId) {
+            diag(
+              `session ${sessionId ? "rebind" : "resolved"} ` +
+                `old=${sessionId ?? "null"} new=${nextSession} from=${type}`
+            )
+            sessionId = nextSession
+            await announce(true)
+          } else if (sessionId) {
             // Refresh on traffic as well as on the clock: if the timer is ever
             // throttled or dropped, ordinary events keep the row alive.
             await announce()
@@ -622,4 +654,5 @@ export const __test = {
   shouldRelayIdle,
   mayRetryRequest,
   questionRelay,
+  resolveSessionBinding,
 }
