@@ -247,6 +247,18 @@ Do NOT test: UI views, AppleScript jump, window layer.
     确认落点；并行任务请用 `git worktree` 各占一个目录，不要共用一个工作目录切来切去。
     发现分支与预期不符时**不要回卷引用**——其他会话可能正踩在上面，先把事实报给用户。
 
+28. **CodeArts 26.11.11 不再向插件投递 `session.idle`**（实测 2026-11-20）：ingress 里该事件
+    最后一条是 2026-11-05，跨过一次二进制升级（26.9.26→26.11.11，11-17 安装）；期间运行的
+    10-22 版插件无过滤也无一条转发，证明是**收不到**而非被过滤。`session.status` 通道完好
+    （busy 大量到达），且内核发布点是从 Status{idle} **级联** publish Idle（二进制实测），
+    所以修复 = 插件把主会话 `session.status {type:"idle"}` 翻译成 `session.idle` 转发
+    （`shouldRelayIdle`，fixtures 锁死；见 `docs/codearts-row-lifecycle.md`）。
+    连带修正：item 26 前半段「子会话 idle 被转发导致行提前翻转」**不成立**——ses_e09c 时段
+    diag/ingress 均无任何 idle 转发记录，当时翻转另有其因（status-trace 已轮转，无法复核）；
+    item 26 的 sessionID 过滤要求本身仍有效（busy/idle 翻译路径都按它过滤）。
+    诊断盲区教训：插件的 event 钩子当时**不记录收到的事件类型**，排查只能靠 send 行间接
+    推断——普查计数（heartbeat `events=[type=N…]`）就是为堵这个盲区加的。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the

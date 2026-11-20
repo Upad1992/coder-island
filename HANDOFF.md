@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-11-20 上午；Qoder 通知已合入 stable，待用户验收 + 打 tag）
+# 交接说明（截至 2026-11-20 下午；CodeArts 卡 running 已修复，待实测验收）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 自动注入，不用再读；
 需求见 `SRS.md`，术语见 `GLOSSARY.md`，卡片动作对照 `docs/card-actions.md`，决策
@@ -7,35 +7,39 @@
 
 ## 1. 现在在哪
 
-- 本提交 = **`feat/qoder-notifications` 合入 `stable`**（Qoder CN 通知接入，hook 通道，
-  实测通过；ADR 0016）。合并前 stable 已含 CodeArts 三项修复 + ZCode 全套（v0.12-zcode），
-  冲突均为 zcode/qoder 加性并排，双侧保留。
-- worktree 布局：主 checkout（`coder-island/`）在 `stable`（本合并在此完成）；
-  `coder-island-zcode` 在 `feat/zcode-notify`；`coder-island-qoder` 在
-  `feat/qoder-notifications`（开发分支，4 个提交：`e895adc`→`e9063cc`→`228451d`→`cb3d2a3`）。
-- **合并后尚未重新构建安装**：`/Applications/Coder Island.app` 目前是 v0.12-zcode 时代的
-  构建（不含 Qoder），需要按 BUILD.md 重装后才有 Qoder 通知。
-- Qoder 实测结论（2026-11-20 08:47–08:48，measured）：GUI 会话执行用户 hooks，
-  `UserPromptSubmit → PreToolUse/PostToolUse → Stop` 两轮完整周期，行 + 完成音正常
-  （用户确认）。权限卡路径已装未实测（`permissionMode:"auto"` 静默放行，known-gaps §Qoder）。
-- ADR 0016 已修正一处调研结论：GUI 真实对话会写 projects 转录；hook 仍是正选，
-  轮询降级为备选。
+- 分支 `fix/codearts-task-card-stuck-running`（worktree `coder-island-codearts-fix/`，
+  从 stable@0fe8898 切出），2 个提交：`2aefa38`（插件修复 + fixtures）+ 本轮 docs 提交。
+- **本轮 bug**：CodeArts 任务完成后任务卡永远 running。根因与证据链见
+  `docs/codearts-row-lifecycle.md`——26.11.11 内核不再向插件投递 `session.idle`
+  （ingress 最后一条 11-05，跨二进制升级），busy 转发（d88ef26）让行进 running 后
+  结束信号缺失暴露。修复 = 插件把主会话 `session.status {type:"idle"}` 翻译成
+  `session.idle` 转发，app 侧零改动。AGENTS §7.1 新增 item 28（并修正 item 26 的
+  错误归因：ses_e09c 的"提前翻转"与 idle 转发无关，diag/ingress 双重证明）。
+- **合并怀疑已排除**：qoder 合并未触碰 `coder-island.ts`，部署版与 stable 源码当时
+  MD5 一致（实测）。
+- 新插件**已部署**到 `~/.codeartsdoer/plugins/coder-island.ts`（MD5 429753ae，与
+  本分支源码一致）。插件在 CodeArts 内核启动时加载——**已开着的会话（包括发本轮
+  任务的会话）仍是旧行为，重开会话才生效**。
+- fixtures 32/32 过（`bun scripts/codearts-filter.test.ts`，新增 9 条锁
+  `shouldRelayIdle` / `extractStatusType`）。
+- 其他平台无改动；`/Applications` 的 app 未重建也无需重建（本轮只改插件）。
 
 ## 2. 下一步
 
 | 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
-| 1 | 构建合并后版本并安装（BUILD.md），日常观察 ZCode/CodeArts/Qoder 三家共存 | —— | 本合并的验收动作 |
-| 2 | Qoder 权限卡实测：审批模式切手动 → 跑一个会问的命令 → 看权限卡 + `hook-ingress.log` 的 `PermissionRequest` 行 | known-gaps §Qoder | 卡路径与 Claude 共用分支，风险低；`.qoder` 是否开 `.approve` 等这次实测 |
-| 3 | Qoder 跳转点验：点 Qoder 行跳回 app（与 Trae 同款 `app.activate`） | —— | 顺手点一下即可 |
-| 4 | 用户验收后打 tag（如 `v0.13-qoder`）+ push | —— | **只有用户能做** |
-| 5 | CodeArts：ed_write 卡形态补测（可选）、socket 死线率观察（§9.2） | `docs/codearts-card-volume.md` | 承接上轮待办 |
+| 1 | **实测验收**：重开一个 CodeArts 会话，跑一轮会结束的任务 | —— | 观察三处：行翻 Just finished + 响一次完成音；`hook-ingress.log` 出现 `session.idle` 行；`status-trace.log` 出现 `hook=session.idle old=running` |
+| 2 | 看事件普查输出 | diag 日志 `/tmp/coder-island-codearts.log` | heartbeat 行的 `events=[type=N…]` 聚合，一轮下来即知 26.11.11 向插件投递哪些事件（下次升级断链的基线） |
+| 3 | 若实测发现任务中途行频繁闪完成/完成音连响 | `docs/codearts-row-lifecycle.md` §5 | 说明 idle 粒度比旧数据细，需在插件侧加去抖（idle 后 N 秒无 busy 才转发）——把 N 和依据记回该文件 |
+| 4 | 验收通过后合并 stable + 打 tag（如 v0.14-codearts-idle） | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
+| 5 | 承接上轮待办：ed_write 卡形态补测、socket 死线率观察 | `docs/codearts-card-volume.md` | 与本轮无关，未动 |
 
 ## 3. 新会话提示词（可直接粘贴）
 
 ```
-Qoder 通知（ADR 0016）已合入 stable（本合并提交），但 /Applications 里还是旧构建。
-先按 BUILD.md 构建安装，再做 HANDOFF.md §2 的实测清单（权限卡、跳回）。
-Qoder 出问题从 hook-ingress.log 和 hook-payloads.log（/permission-qoder、/event-qoder 段）查起。
-AGENTS.md 自动注入。跳回话题先读 docs/adr/0013；Warp / Ghostty 已关闭，不要重开。
+CodeArts 卡 running 的修复在 fix/codearts-task-card-stuck-running（worktree
+coder-island-codearts-fix），插件已部署但未实测。按 HANDOFF.md §2 做实测验收：
+重开会话跑一轮任务，看行翻转 / ingress 的 session.idle / status-trace。
+根因和证据链在 docs/codearts-row-lifecycle.md；AGENTS §7.1 item 28 是本轮新事实。
+若中途闪完成，读该文档 §5 的去抖预案。
 ```
