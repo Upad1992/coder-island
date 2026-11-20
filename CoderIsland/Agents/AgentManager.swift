@@ -230,6 +230,18 @@ class AgentManager: ObservableObject {
             // hasn't been flushed yet, and we'd otherwise transition
             // .running → .justFinished for stale data.
             session.lastUserPromptSubmitAt = Date()
+        case "session.status":
+            // CodeArts kernel busy signal relayed by the plugin (event-ca,
+            // hook_event_name session.status, tool_input {status:"busy"}).
+            // Flips the row back to running on every work resumption without
+            // touching the subtitle — the last tool name stays visible until
+            // Stop/idle. Measured 2026-11-20: without it the row sat at
+            // .idle ("Ready") for the whole task, because the white-card
+            // flood that used to drive it by accident is gone
+            // (docs/codearts-card-volume.md).
+            if (toolInput?["status"] as? String) == "busy" {
+                session.status = .running
+            }
         case "Stop", "session.idle":
             // Authoritative main-agent completion. Overrides the jsonl
             // end_turn fallback which has historically misfired on

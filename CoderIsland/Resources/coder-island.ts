@@ -372,6 +372,28 @@ export default {
               })
             }
           }
+
+          if (type === "session.status" && sessionId) {
+            // The kernel's own work signal: `session.status {type:"busy"}`
+            // fires on every work resumption (measured 28/session). The row
+            // needs it to leave its initial state mid-task — before this
+            // relay the row sat at "Ready" for the whole run, because the
+            // white-card flood that used to drive it by accident is gone
+            // (docs/codearts-card-volume.md). Same session filter as idle:
+            // child sessions publish here too. The app maps it back to
+            // `.running` without touching the subtitle (AgentManager).
+            const eventSessionId = extractSessionId(envelope?.properties)
+            if (
+              eventSessionId === sessionId &&
+              envelope?.properties?.status?.type === "busy"
+            ) {
+              await send("event-ca", {
+                session_id: sessionId,
+                hook_event_name: "session.status",
+                tool_input: { status: "busy" },
+              })
+            }
+          }
         } catch (e: any) {
           diag(`event threw ${e?.message ?? ""}`)
         }
