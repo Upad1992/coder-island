@@ -38,8 +38,7 @@ Trae 至少有 snapshot git tag 可配对；Qoder 的 GUI 会话**什么都不�
 两张表现在恒空（measured）。
 所以 Trae 的「只轮询 snapshot」选项在这里**不存在**，hook 是唯一通道。
 
-**5. GUI 会话是否会执行 settings.json 里的用户 hooks：inferred yes，待实测。**
-「内置 hook 在 host 会话触发」（结论 2，measured）+「hooks 与其他设置同源加载」（结论 3）
+**5. GUI 会话是否会执行 settings.json 里的用户 hooks：inferred yes，待实测。**「内置 hook 在 host 会话触发」（结论 2，measured）+「hooks 与其他设置同源加载」（结论 3）
 推出用户 hooks 同样会触发。但 Trae 的教训（ADR 0004 §1：hooks 存在而 IDE Agent 模式不执行）
 说明这最后一步必须实测：装上 hook 后跑一次真实 GUI 会话，看
 `~/Library/Logs/CoderIsland/hook-ingress.log` 是否出现 `event-qoder` 行。
@@ -49,6 +48,28 @@ Trae 至少有 snapshot git tag 可配对；Qoder 的 GUI 会话**什么都不�
 `CFBundleName = "Qoder CN"`，`terminalApp = "Qoder CN"` 命中 `jumpToTerminal` 的通用
 `app.activate` 分支（与 Trae 同款，零额外代码）。存在 `qoder-cn://` URL scheme，
 但没有找到能定位具体会话的深链证据——app 级激活就是当前实现，「跳到具体会话」按需求原话搁置。
+
+## 修正（2026-11-20 实测后，先读这段再引用结论 4）
+
+结论 4 的证据是错的：11-19 采样的 `d33c701d-…` 是一个**没跑过对话的预热会话**（`open_session`
+后秒级 `close_session`，cwd 是家目录），用它判定「GUI 会话不落盘」是以空样本下结论。
+实测：GUI 真实对话**会**写完整转录——`~/.qoder-cn/projects/<worktree>/<sessionId>.jsonl`
+（95 KB，两轮人机对话，`entrypoint:"cli"`、`permissionMode:"auto"`）。
+所以「轮询没有对象」不成立，Trae 式轮询在 Qoder 上是可行备选。**决定不变，理由修正**：
+hook 仍是正选，因为它拿得到轮询拿不到的东西（`PermissionRequest` 与逐工具生命周期——
+权限批准之前的动作不在转录里）、延迟也更低；轮询降级为「hooks 失效时的备选」，不是「唯一路径」。
+
+## 实测（2026-11-20 08:47–08:48，全部为 measured）
+
+用户在 Qoder GUI 里打开本项目跑真实任务（读 ADR + 两条 shell 命令），ingress 日志两轮完整周期：
+
+    UserPromptSubmit sid=a9bf6fbb → PreToolUse/PostToolUse (Read/Bash) → Stop
+
+- 行出现、运行中状态、完成音全部正常（用户肉眼确认）
+- **权限请求未触发**：会话 `permissionMode:"auto"`，Qoder 静默放行，`PermissionRequest` hook
+  没有被调用——权限卡路径已安装但未实测，记入 known-gaps；实测需把审批模式切到手动
+- 跳转未单独点验：走与 Trae 相同的通用 `app.activate` 分支（代码路径已被 Trae 验证）
+- 结论 5 升级为 measured：GUI 会话执行用户 settings.json hooks，确认
 
 ## 决定
 

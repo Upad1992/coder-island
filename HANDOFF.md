@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-11-20 凌晨；Qoder CN 通知接入已编码完成，GUI 实测未做）
+# 交接说明（截至 2026-11-20 上午；Qoder 通知链路已实测通过，权限卡待手动模式实测）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 它由 CodeBuddy **自动注入上下文**，
 不用再读；需要时直接引用条目（如「AGENTS.md §7.1 第 1 条」）。需求见 `SRS.md`，
@@ -8,36 +8,28 @@
 ## 1. 现在在哪
 
 - **work tree `~/Workspace/IndependentProject/coder-island-qoder`，分支 `feat/qoder-notifications`**
-  （基于 stable @ b1b7d85；主 checkout 仍停在 `stable`，本轮没动它）。
-- 本轮提交：`e895adc feat(qoder): 接入 Qoder CN 通知与跳回`（代码）；文档提交见 §3。
-- `BUILD SUCCEEDED`；`--run-parser-tests` **64/64 通过**（含新增 3 例 Qoder 用例）。
-  测试跑完后已按 §7.1 第 1 条恢复：测试实例已停、socket 已删、生产 app 已用
-  `/Applications` 里的旧版本重启（pid 会变，看 `ps`）。
-- 设计与证据全部写在 **`docs/adr/0014-qoder-hook-channel.md`** —— 想动手前先读它。
+  （基于 stable @ b1b7d85）。提交：`e895adc`（代码）→ `e9063cc`（ADR+HANDOFF）→ 本轮 docs 修正。
+- **已安装进 /Applications 并实测通过**（08:42 起，替换了并行会话 08:34 装的 zcode 构建——
+  那边要继续测 CodeArts 得重装它的；zcode 的 hook 注册在 `~/.zcode/cli/config.json`，未受影响）。
+- **实测结果（2026-11-20 08:47–08:48，measured）**：Qoder GUI 会话执行用户 hooks——
+  `UserPromptSubmit → PreToolUse/PostToolUse → Stop` 两轮完整周期，行 + 完成音正常（用户确认）。
+  权限请求未触发（`permissionMode:"auto"` 静默放行），权限卡路径已装未测（known-gaps）。
+- ADR 0014 已修正一处错误调研结论：**GUI 真实对话会写 projects 转录**（昨晚的判据用了一个
+  没跑过对话的预热会话）；hook 仍是正选，轮询降级为备选。
 
-## 2. 本轮做了什么
-
-Qoder CN（阿里 GUI agent）按用户需求接入：权限请求或一轮结束时通知 + 跳回 app。
-与 Trae 的本质差别：**Qoder GUI 会话什么都不落盘**（projects jsonl 只有 CLI 写、segments
-只有内部 phase），轮询没有对象；但它的 hook 系统与 Claude 协议同构且 GUI/CLI 共用同一
-runtime，所以走 hook 通道。会话模型是 hook 事件注册表（CodeArts 心跳注册表的加厚版），
-`Stop` 事件即一轮结束并播完成音；跳转零代码（`terminalApp = "Qoder CN"` 命中通用
-`app.activate` 分支）；能力上限 notify + jump（approve 理论可行但未实测，先不开）。
-
-## 3. 下一步（按顺序）
+## 2. 下一步
 
 | 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
-| 1 | **GUI 实测**：装新 build → 开 `askHooksEnabled`（会写 `~/.qoder-cn/settings.json`）→ 用户跑一次真实 Qoder GUI 会话 → 看 `~/Library/Logs/CoderIsland/hook-ingress.log` 是否出现 `event-qoder` / `PermissionRequest` | ADR 0014 结论 5 | **唯一悬而未决的推断**。装 build 前记得 `ditto` 到位（§7.1 第 10 条）；写 `~/.qoder-cn/settings.json` 前先 `cp` 备份（§9），并把备份路径报给用户 |
-| 2 | 实测通过 → 考虑升 `.approve`（`PermissionRequest` 回 decision 协议上支持） | `AgentStatus.swift` 能力矩阵 | 须先测 GUI 回写 |
-| 3 | 实测通过 + 用户验收 → 合 `stable` + 打 tag（如 `v0.11-qoder`） | —— | **只有用户能做**；本分支不许 push/tag/merge |
-| 4 | 若 GUI 不触发用户 hooks：退回轮询方案重新调研，或关掉这条线 | ADR 0014 重估触发条件 | 不要在未实测前改设计 |
+| 1 | 权限卡实测：Qoder 审批模式切手动 → 跑一个会问的命令 → 看权限卡 + `hook-ingress.log` 的 `PermissionRequest` 行 | known-gaps §Qoder | 卡路径与 Claude 共用分支，风险低；approve 能力是否升级（`.qoder` 开 `.approve`）等这次实测 |
+| 2 | 跳转点验：点 Qoder 行跳回 app（与 Trae 同款 `app.activate`） | —— | 顺手点一下即可 |
+| 3 | 用户验收后合 `stable` + 打 tag（如 `v0.11-qoder`） | —— | **只有用户能做**；本分支不 push/tag/merge |
 
-## 4. 新会话提示词（可直接粘贴）
+## 3. 新会话提示词（可直接粘贴）
 
 ```
-继续 Qoder 接入的实测：先读 docs/adr/0014-qoder-hook-channel.md 和 HANDOFF.md §3。
-work tree 在 ~/Workspace/IndependentProject/coder-island-qoder（分支 feat/qoder-notifications），
-不要在主 checkout 动手。实测前按 §9 备份 ~/.qoder-cn/settings.json 并征得同意。
+继续 Qoder 接入收尾：先读 docs/adr/0014-qoder-hook-channel.md 的「修正」「实测」两节和
+HANDOFF.md §2。work tree 在 ~/Workspace/IndependentProject/coder-island-qoder
+（分支 feat/qoder-notifications），不要在主 checkout 动手。
 AGENTS.md 会自动注入，不用读。
 ```
