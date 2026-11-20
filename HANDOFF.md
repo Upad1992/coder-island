@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-11-20 晚；批次 1+2 已收口，批次 3 就地作答已实现并真会话实测通过，等你肉眼确认卡片表现）
+# 交接说明（截至 2026-11-20 深夜；批次 1+2+3 全部完成并验收，只剩你合并 stable 与打 tag）
 
 新会话从这里开始读。长期规则在 `AGENTS.md`（自动注入）；需求 `SRS.md`，术语 `GLOSSARY.md`，
 卡片动作 `docs/card-actions.md`，决策 `docs/adr/`（CodeArts 卡量治理 = 0014，ZCode = 0015，
@@ -28,7 +28,8 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 - 连带修掉两个行显示问题：`/new` 后旧行滞留（注册表按 pid 收敛，`replacedCodeArtsSessionIds`）；
   问题卡挂起时行仍显示 running（视图层 `needsAttention = hasPendingPermission || hasPendingAsk`，
   停 CometTrail、出橙色 `?`）。
-- **批次 3 步骤 2 已实现，且写路径真会话实测通过**（`3931254`，用户跑了三次提问）。一问一卡可作答：
+- **批次 3 已实现、真会话实测通过并用户验收**（`3931254`，用户跑了三次提问 + 肉眼确认卡面）。
+  一问一卡可作答：
   asked 只有一个问题且带 requestID → 插件走 `request("question-ca", …)` 持连接有界等待；点选项 →
   答复体 `{"answers":[[label]]}` → 插件 `client._client.post("/question/{requestID}/reply")`。
   实测三次分别是 `question.reply ok … answers=[["是，开始测试"]] in 12ms`（点选项）、
@@ -59,17 +60,17 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
   `scripts/codearts-filter.test.ts`。一次性探针在 `/tmp/ca-probe/`（`nb_probe.swift` 证 O_NONBLOCK 继承、
   `question-card-probe.py` 驱动问题卡、`transport_probe.py` 复现 Bun 时序）。
 
-## 2. 下一步（批次 3：就地作答已实测通过，剩用户肉眼确认 + 多问题的产品决定）
+## 2. 下一步（批次 3 已全部验收；只剩用户合并 stable + 打 tag，以及一个可选的结构观察）
 
 | 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
 | 0 | ~~待用户肉眼验收~~ **已确认符合预期**（2026-11-20 晚）：橙色 `?` 取代彗星、紧凑条同样纳入问题卡 → 批次 2 收口 | `34eed55` | |
 | 1 | ~~可行性实测~~ **两轮测完，结论可用**；探测代码已随步骤 2 删除 | `9504ac6` → 删于 `3931254` + `docs/codearts-question-answer-entry.md` + `docs/adr/0019` | 现场：`question.probe no-list hasQuestion=undefined`（ctx.client 没有 question 命名空间）→ 改走 `client._client.get({url:"/question"})` 后 1ms 返回、挂起那条就在列表里。`serverUrl=http://localhost:4096/` **是名义值**：`lsof -nP -iTCP:4096 -sTCP:LISTEN` 无输出、外部 `curl` 连不上【实测】，所以 app 直连这条路确认死，答复必须借插件 |
-| 2 | ~~就地作答实现 + 第一次测量~~ **已实现且真会话实测通过**（用户三次提问：点选项 / 自由文本 / 点 `×`） | `3931254`：插件 `coder-island.ts`（`questionAskMode` / `questionAnswersToPost` / `postQuestionAnswer`）+ `HookServer.swift`（`case "question-ca"`、`buildAskReplyBody`、`buildAskCancelBody`）+ `HookServerSocket.swift`（`pluginHeldActions`） | 三条硬约束都验到了：① 点选项才 POST（`question.reply ok … answers=[["是，开始测试"]] in 12ms`，0 `kernelError`、0 timeout、0 重绑）；② 内核每次紧接着发 `question.replied`，答案确被接受；③ 点 `×` 只有 `question.hold -> nothing` + app 侧 `Answer decision=void`，什么都没发。**只剩用户肉眼确认卡片表现**：选项是不是可点、点了之后 TUI 那份提示是否立刻消失、`×` 之后是否仍留在 TUI 等自己答 |
+| 2 | ~~就地作答实现 + 第一次测量~~ **已实现且真会话实测通过**（用户三次提问：点选项 / 自由文本 / 点 `×`） | `3931254`：插件 `coder-island.ts`（`questionAskMode` / `questionAnswersToPost` / `postQuestionAnswer`）+ `HookServer.swift`（`case "question-ca"`、`buildAskReplyBody`、`buildAskCancelBody`）+ `HookServerSocket.swift`（`pluginHeldActions`） | 三条硬约束都验到了：① 点选项才 POST（`question.reply ok … answers=[["是，开始测试"]] in 12ms`，0 `kernelError`、0 timeout、0 重绑）；② 内核每次紧接着发 `question.replied`，答案确被接受；③ 点 `×` 只有 `question.hold -> nothing` + app 侧 `Answer decision=void`，什么都没发。**用户已肉眼验收（2026-11-20 深夜）：选项可点、点完 TUI 那份提示立即消失、`×` 之后问题仍留在 TUI 等自己答——三次全部符合预期** |
 | 3 | ~~自由文本答案~~ **顺带实测通过**：它和选项走同一个 `answers` 形状，代码没为它单独改过 | 卡片自定义输入框 → `answerAsk` → `{"answers":[["我不想听 我不想听"]]}`（9ms） | 剩下的只是 CodeArts 载荷本身没有 `multiSelect`，所以没有多选可支持（`docs/known-gaps.md`） |
-| 3b | 多问题一次问完时仍只读：要不要做多问卡片形态（逐问翻页 / 一次列完 / 只跳回）是**产品决定**，不是实现疏漏 | `questionAskMode` 的 `notify` 分支 + `AskCardSwiftUI` | 决定之前别改代码：现在的兜底行为就是批次 2 的行为，可用、不误导 |
+| 3b | ~~多问题要不要可作答~~ **用户已决定：保持只读 + 跳回，不改代码**（2026-11-20 深夜） | `questionAskMode` 的 `notify` 分支 | 这是产品决定而不是实现疏漏：卡片一次只收一个答案，多问退回批次 2 的行为，可用且不误导。理由已写进 `docs/known-gaps.md`；将来若要改，先重开决定再动 `AskCardSwiftUI` |
 | 4 | 顺手观察：批次 1 的结构性遗留——accept 与 handler 共用一条串行队列（`HookServer.swift:21`），backlog 128 只是拉大窗口 | `HookServerSocket.swift` | 真会话若仍有 `-> ask` 残留再做 |
-| 5 | 验收通过后合并 stable + 打 tag | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
+| 5 | **只剩这一步**：合并 `stable` + 打 tag（本分支领先 stable 19 个提交，含批次 1/2/3 三批全部实测通过的改动）。tag 命名跟着现有序列走，最新是 `v0.13-qoder`，本轮建议 `v0.14-codearts-answer` | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
 
 批次 3 已钉死的事实（下轮不要重做研究）：
 
@@ -93,14 +94,13 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 ## 3. 新会话提示词（可直接粘贴）
 
 ```
-CodeArts 通知卡三批全部完成并真会话实测：批次 1 传输层把 EAGAIN 当 EOF（AGENTS §7.1 item 29 +
-docs/adr/0017），批次 2 问题卡 relay 与 /new 会话跟随（item 30 + docs/adr/0018），批次 3 就地作答
-（item 31 插件 ctx 没有 client.question、item 32 改用 client._client 且 serverUrl 无监听；
-docs/adr/0019 + docs/codearts-question-answer-entry.md；代码 3931254）。批次 3 三次测量全过：
-点选项 12ms、自由文本 9ms 都得到 question.reply ok 且内核回了 question.replied；点 × 只有
-question.hold -> nothing，什么都没发给内核（红线 4 保住）。ParserTests 83/83、插件 fixtures 全绿、
-transport bench 200/200 acked、插件三处 MD5 一致。现在只剩两件小事：① 向用户确认卡片表现——选项可点、
-点完 TUI 那份提示立刻消失、× 之后问题仍留在 TUI 等他自己答；② 一次问多个问题目前退回只读 + 跳回，
-要不要做成可作答是产品决定，动手前先问用户要哪种形态（逐问翻页 / 一次列完 / 就保持跳回）。
-合并 stable 与打 tag 归用户做，不要代劳。
+CodeArts 通知卡三批全部完成、真会话实测通过并已由用户验收：批次 1 传输层把 EAGAIN 当 EOF
+（AGENTS §7.1 item 29 + docs/adr/0017），批次 2 问题卡 relay 与 /new 会话跟随（item 30 + docs/adr/0018），
+批次 3 就地作答（item 31 插件 ctx 没有 client.question、item 32 改用 client._client 且读写两半都实测过；
+docs/adr/0019 + docs/codearts-question-answer-entry.md；代码 3931254）。三次动作分别是：点选项
+question.reply ok 12ms、自由文本 9ms、点 × 只 question.hold -> nothing 一条 POST 都没发（红线 4 保住），
+卡面表现用户已确认符合预期。多问题一次问完**由用户决定保持只读 + 跳回**，不是待修项（docs/known-gaps.md）。
+ParserTests 83/83、插件 fixtures 全绿、transport bench 200/200 acked、插件三处 MD5 一致。
+剩下的只有用户自己的动作：合并 stable + 打 tag（建议 v0.14-codearts-answer）。不要代劳合并、tag、push。
+若要开新战场，先读 §2 第 4 行那条可选观察（accept 与 handler 共用串行队列），别顺手改。
 ```
