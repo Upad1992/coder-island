@@ -164,6 +164,74 @@ function questionRelay(
   }
 }
 
+/// TEMPORARY (batch 3 feasibility probe, HANDOFF.md §2 step 1): can the
+/// in-process client answer a call at all while a question is pending?
+///
+/// Answering from the notch needs `client.question.reply`, which only exists
+/// inside the agent process (the TUI opens no TCP listener). Before designing
+/// around it, measure the read-only half: `client.question.list()` maps to
+/// `GET /question`, which changes nothing. `reply`/`reject` are never touched —
+/// calling them would answer the user's real question for them (AGENTS §6.4).
+///
+/// AGENTS §7.1 item 20 is why the timeout is not optional: an await on a ctx
+/// client API can hang forever instead of rejecting, and a bare hang would
+/// leave no line at all. The bounded race turns "silence" into a measurable
+/// `timeout` verdict.
+const QUESTION_PROBE_TIMEOUT_MS = 3000
+let questionProbeDone = false
+
+function probeQuestionApi(client: any, pendingRequestId: string): void {
+  if (questionProbeDone) return
+  questionProbeDone = true
+  const started = Date.now()
+  const where = `pending=${pendingRequestId} hasClient=${typeof client} ` +
+    `hasQuestion=${typeof client?.question} hasList=${typeof client?.question?.list}`
+
+  if (typeof client?.question?.list !== "function") {
+    // A missing method is a conclusive negative — racing it would resolve with
+    // `undefined` and read as "ok, 0 rows".
+    diag(`question.probe no-list ${where}`)
+    return
+  }
+
+  let timer: any
+  const timedOut = { probeTimeout: true }
+  const bounded = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(timedOut), QUESTION_PROBE_TIMEOUT_MS)
+    if (typeof timer?.unref === "function") timer.unref()
+  })
+
+  Promise.race([
+    Promise.resolve().then(() => client.question.list()),
+    bounded,
+  ])
+    .then((rows: any) => {
+      const list = Array.isArray(rows) ? rows : []
+      const inList = list.some(
+        (row: any) => row?.id === pendingRequestId || row?.requestID === pendingRequestId
+      )
+      diag(
+        `question.probe ok rows=${list.length} pendingInList=${inList} ` +
+          `in ${Date.now() - started}ms ${where} ` +
+          `first=${JSON.stringify(list[0] ?? rows).slice(0, 600)}`
+      )
+    })
+    .catch((e: any) => {
+      diag(
+        `question.probe ${e?.probeTimeout ? "timeout" : "threw"} ` +
+          `in ${Date.now() - started}ms ${where}` +
+          (e?.probeTimeout ? "" : ` err=${String(e?.message ?? e).slice(0, 200)}`)
+      )
+    })
+    .finally(() => {
+      try {
+        clearTimeout(timer)
+      } catch {
+        // Already fired.
+      }
+    })
+}
+
 // Wire format is "<ACTION> <pid>\n<JSON payload>" followed by a half-close:
 // the server only dispatches a connection once it has seen EOF. It answers
 // every action with a JSON body *after* the request reached its handler, so a
@@ -568,6 +636,12 @@ export default {
                 ? { tool_input: { questions: relay.questions } }
                 : {}),
             })
+            // Probed once, on the tracked session's own question, while that
+            // question is still pending. Not awaited: the kernel does not wait
+            // on this hook, and the probe is already bounded by its own timer.
+            if (relay.hookEventName === "QuestionAsked") {
+              probeQuestionApi(ctx?.client, relay.toolUseId)
+            }
           }
         } catch (e: any) {
           diag(`event threw ${e?.message ?? ""}`)
