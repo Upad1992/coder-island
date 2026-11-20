@@ -1,6 +1,6 @@
 # ADR 0019：CodeArts 就地作答走插件的 `client._client.post`，app 不直连 HTTP
 
-日期：2026-11-20　状态：已接受（只读 GET 真会话实测可用；写路径待实现后实测）　证据：`docs/codearts-question-answer-entry.md`
+日期：2026-11-20　状态：已接受（实现已落地部署；只读 GET 真会话实测过，写 POST 等第一次真会话测量）　证据：`docs/codearts-question-answer-entry.md`
 
 ## 背景
 

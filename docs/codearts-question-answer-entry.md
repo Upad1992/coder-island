@@ -75,7 +75,7 @@ curl -m 4 http://localhost:4096/question → (7) Failed to connect … （http=0
 插件里那次 GET 之所以 1ms 成功，【推断】是 client 构造时把 `fetch` 接在了进程内的 server 实例上，
 `serverUrl` 只当 base URL 用。结论：**答复只能借插件走**，app 侧无法自己 POST。
 
-## 5. 由此定下的实现路径（批次 3 步骤 2）
+## 5. 由此定下的实现路径（批次 3 步骤 2，已落地）
 
 | 环节 | 做什么 | 约束 |
 |---|---|---|
@@ -84,3 +84,24 @@ curl -m 4 http://localhost:4096/question → (7) Failed to connect … （http=0
 | 插件 | 拿到答案后调 §3 的 `_client.post(...reply)`，一行 diag 记状态 | **默认不答**：只有用户真点过才 POST（红线 4） |
 | 竞态 | 用户在 TUI 自己答了 → `question.replied` 到 → 插件必须放弃挂着的连接与 POST | 否则会把已经答完的问题再答一次 |
 | `×` | 对 CodeArts **不** POST reject | 先读 `docs/card-actions.md`：同一个 `×` 各平台语义不同 |
+
+落成的样子（实现轮，代码在同一分支）：
+
+- 插件：`questionAskMode` 决定一条 ask 走哪条路——**一个问题且有 requestID** 才走
+  `request("question-ca", {session_id, request_id, tool_input:{questions}, cwd}, QUESTION_WAIT_MS)`；
+  多问题、无 id 仍旧 `send event-ca`（只读 notify + jump）。回来只有
+  `questionAnswersToPost` 认得的 `{answers:[[非空字符串]]}` 才发 POST，其余一律 `question.hold -> nothing`。
+  `QUESTION_WAIT_MS = 330000`，刻意大于卡片 TTL 的可配上限 300s：app 一定先决定，晚到的点击才不会丢。
+- app：`question-ca` 与 `permission-ca` 共用早期派发白名单（`HookServerSocket.pluginHeldActions`，
+  函数改名 `hasCompleteDecisionRequest`）——插件读不到半关之后的回复，这是唯一能持连接的机制。
+  卡片进 `pendingRequests`（`type:.ask, origin:.codeArts, toolUseId=dedupeKey=requestID`），
+  所以重试走 `rebindTarget` 重绑而不弹第二张，退休走那条按 toolUseId 配对的通用路径。
+  答复体 `buildAskReplyBody(origin:.codeArts)` = `{"answers":[[label]]}`；
+  `×`/TTL/关通知/解析不出问题四种结尾都是 `{}`，`buildAskCancelBody` 只对 Claude 发 deny。
+- 第 1 步的 TEMPORARY 探测已删（ADR 0019 要点 5）。
+
+**仍未实测的是那次 POST。** 只读的 GET 是真会话测的（§2），写路径要等一个"允许被答掉"的问题：
+判据是插件 diag 出现 `question.reply ok id=que_… answers=[["…"]]` 且**没有** `kernelError=`，
+同时总线那条 ask 收到 `question.replied`（heartbeat 计数 +1）、TUI 那份提示消失。
+出现 `kernelError=` = 载荷形状不对；`question.reply timeout`（5000ms）= 撞上 item 20，
+说明写操作在这个上下文里不返回，就地作答得改由被 await 的钩子承载。
