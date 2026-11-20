@@ -18,11 +18,14 @@
   记忆目录写入放行）经实测确认**不需要**——旧 §11 假设被推翻。
 - **本轮第二项修复**：会话行中途误报「Just finished」。根因：内核中途派生 Auto-Memory
   Extraction 子会话，其 `session.idle` 走同一总线且被插件无过滤转发（AGENTS §7.1 第 26 条）。
-  修复：插件按 sessionID 过滤（`d9a1ec4`，插件哈希 `a73597eb`）。待观察：下一个多步任务行状态
-  是否只在真结束时翻转。
+  修复：插件按 sessionID 过滤（`d9a1ec4`）。
+- **本轮第三项修复**：行整场停在「Ready」。根因：白发卡修掉后，原来顺手驱动行进 running 的
+  高频弹卡没了，而插件没有转发任何干活信号。修复：插件把主会话的 `session.status {type:"busy"}`
+  转成 event-ca，app 侧 `AgentManager` 新增 case 只把行翻回 running、不动副标题
+  （AGENTS §7.1 第 26 条后半）。
 - 已部署：插件已拷进 `~/.codeartsdoer/plugins/`；app 已重建并 `ditto` 进 `/Applications`
-  （插件哈希 `a73597eb` 三方一致）。正在运行的 app 实例旧二进制不影响本修复（插件跑在
-  CodeArts 内核里）；**已开着的 CodeArts 会话仍是旧插件，新会话才生效**。
+  （插件哈希 `c69bcdf8` 三方一致，含上述两项行状态修复 + 卡量过滤）。**已开着的 CodeArts
+  会话仍是旧插件，新会话才生效**；行状态修复还需重启 app 才有新的 AgentManager case。
 - `--run-parser-tests` 未跑过本轮（改的是 TS 插件资源，不碰 Swift 代码路径）。
 
 ## 2. 真会话验收结果（2026-11-20，ses_e09d826d…）
@@ -40,7 +43,7 @@
 | 序 | 任务 | 位置 | 状态 |
 |---|---|---|---|
 | 1 | ed_write 卡形态补测（可选，一次写 /tmp 步骤即可） | `docs/codearts-card-volume.md` §3 | 有空再测 |
-| 2 | 会话行 Just finished 修复的观察确认（下一个多步任务） | `AgentManager.swift:233` | 等用户自然遇到 |
+| 2 | 行状态双修复的观察确认（新会话 + 重启 app 后：running 中途不翻车、结束时一次 Just finished） | `AgentManager.swift` session.status case | 等用户自然遇到 |
 | 3 | hook socket 死线率当日偏高（ECONNRESET/EPIPE） | `docs/codearts-investigation.md §9.2` | 另案观察，未排期 |
 | 4 | push、打新 tag、合并 stable | —— | **只有用户能做** |
 | 5 | 会话内「始终允许」后的 ed_write/dotfile 白发卡 | `docs/codearts-card-volume.md` §4 | 有意不修（approved 集合不随钩子下发，量小） |

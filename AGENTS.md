@@ -236,6 +236,9 @@ Do NOT test: UI views, AppleScript jump, window layer.
     一结束，主会话的行就被翻成 Just finished——ses_e09c 实测：子 idle 07:49:39，主会话实际
     跑到 07:51:55 才真正结束。同理，插件启动时锁定 sessionId 只认第一个 `session.created`，
     不能被子会话抢占。
+    另一面：行状态的**运行中**信号要用内核的 `session.status`（属性 `{status:{type:"busy"}}`，
+    实测 28 次/会话）驱动，且同样要按 sessionID 过滤——白发卡修掉后，旧的「每步弹卡」不再
+    顺手把行翻成 running，没有 busy 转发行就整场停在 Ready（实测 2026-11-20）。
 
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
