@@ -271,6 +271,19 @@ Do NOT test: UI views, AppleScript jump, window layer.
     这条 trace 就是本轮定位手段（同 item 28 的盲区教训）。修复与备选见 `docs/adr/0017`、
     `docs/codearts-card-delivery.md`；重跑 `uv run scripts/hook-transport-bench.py 200`。
 
+30. **CodeArts 的 `/new` 在同一进程里创建"顶层新会话"，与子会话靠 `parentID` 区分**（实测 2026-11-20）：
+    插件原本锁死在第一个 `session.created`（item 26 的规矩），于是 `/new` 之后所有按 `sessionID` 过滤的
+    转发——问题、busy、idle——全部被自己挡掉，Island 直接哑巴（heartbeat 计数 `session.created=2` 而
+    sessionId 不变，就是现场证据）。区分依据来自二进制：后台子会话固定由
+    `.create({parentID:"ses_silent", title:"Auto-Memory Extraction"})`（以及 Auto-Dream Consolidation）
+    创建，**必带 parentID**；`/new` 的新顶层会话不带。
+    *Rule*：跟随"无 parent 的 `session.created`"，绝不跟随带 parent 的（item 26 的保护不能丢）；
+    两条规则都住在 `resolveSessionBinding` 纯函数里，fixtures 各有锁死用例。
+    连带事实：一个 CodeArts 进程只应有一条活行——插件改跟随后旧会话不再心跳，旧行要等 300s
+    `codeArtsReportTTL` 才消失，被 `/new` 打断的会话连 idle 都不会发、永远停在 running
+    （实测 3 次 `/new` 留下 4 条行）。注册表因此按 pid 收敛（`replacedCodeArtsSessionIds`）。
+    全过程见 `docs/codearts-question-cards.md`、决策见 `docs/adr/0018`。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
