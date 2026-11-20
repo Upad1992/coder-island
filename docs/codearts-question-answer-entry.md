@@ -100,8 +100,19 @@ curl -m 4 http://localhost:4096/question → (7) Failed to connect … （http=0
   `×`/TTL/关通知/解析不出问题四种结尾都是 `{}`，`buildAskCancelBody` 只对 Claude 发 deny。
 - 第 1 步的 TEMPORARY 探测已删（ADR 0019 要点 5）。
 
-**仍未实测的是那次 POST。** 只读的 GET 是真会话测的（§2），写路径要等一个"允许被答掉"的问题：
-判据是插件 diag 出现 `question.reply ok id=que_… answers=[["…"]]` 且**没有** `kernelError=`，
-同时总线那条 ask 收到 `question.replied`（heartbeat 计数 +1）、TUI 那份提示消失。
-出现 `kernelError=` = 载荷形状不对；`question.reply timeout`（5000ms）= 撞上 item 20，
-说明写操作在这个上下文里不返回，就地作答得改由被 await 的钩子承载。
+### 写 POST 的真会话实测（2026-11-20，三次提问，代码 `3931254`）
+
+| 用户动作 | 插件事件上下文 | app 侧 | 内核是否接受 |
+|---|---|---|---|
+| 点选项 | `question.reply ok id=que_1f885789b001jg68v88Vpl7puh in 12ms answers=[["是，开始测试"]]` | `QuestionRequest` → `Answer decision=answer age=4s` | 同一秒 `QuestionAnswered`，heartbeat `question.asked=1 question.replied=1` |
+| 自由文本输入框提交 | `question.reply ok id=que_1f885f9ec001ueXWYmJNZQS1jI in 9ms answers=[["我不想听 我不想听"]]` | `Answer decision=answer age=9s` | 同上，`replied` 计数 +1 |
+| 点 `×` | `question.hold -> nothing id=que_1f8866f970017zwANIcdrFgIuq`（**没有任何 POST**） | `Answer decision=void age=2s` | 问题仍在 TUI 里等，用户随后自己答，`replied` 才 +1 |
+
+全程 `kernelError` 0 次、`question.reply timeout` 0 次、`QuestionRebind` 0 次（三次都是首发即达），
+`lifecycle.log` 三条 `conn-handled action=question-ca` 对应三条被持有的连接。
+唯一一条 `conn-drop bytes=0`（10:34:05）发生在旧 CodeArts 进程退出时——紧跟着就是
+`row-remove … reason=pid-gone`，与本路径无关。
+
+结论：**答复链路可用，且默认不答这条红线在真会话上成立**。自由文本不需要额外实现（步骤 3 因此
+只剩"多选"这个 CodeArts 载荷里根本不存在的字段）。判据以后是回归基线：再改动这段时，
+三次动作应分别得到 `answer / answer / void`，而不是多出一次 POST。

@@ -74,7 +74,9 @@ uv run scripts/hook-transport-bench.py 200    # 传输层（批次 1 的判据�
 
 ## 6. 未解决
 
-- **就地作答**：需要插件为每个问题持一条有界入站连接，再在 `Promise.race`+`setTimeout` 里调
-  `client.question.reply`。先做一次可行性实测（事件上下文里这个调用到底能不能用），再决定实现。
-- 问题卡的 `multiSelect` 与"自定义文本答案"在 CodeArts 载荷里没有对应字段（选项只有 `label`），
-  批次 3 若要支持自由文本，得先量出 TUI 那条"Type your own answer"在内核里是什么形状。
+- ~~就地作答~~ **已由批次 3 实现并真会话实测**：asked 单问题时插件走 `question-ca` 持连接，
+  用户点过的选项才由 `client._client.post` 送进内核。全过程 `docs/codearts-question-answer-entry.md`，
+  决策 `docs/adr/0019`，卡片语义已并进 `docs/card-actions.md`。
+- 一次问多个问题、以及多选：卡片一次只收一个答案，且 CodeArts 载荷里没有 `multiSelect` 字段，
+  所以这两种仍停在只读 + 跳回（`docs/known-gaps.md` CodeArts 一节）。自由文本**不**属于未解决——
+  它和选项走同一个 `answers` 形状，真会话实测通过。

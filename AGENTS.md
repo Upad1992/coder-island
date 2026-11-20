@@ -305,10 +305,14 @@ Do NOT test: UI views, AppleScript jump, window layer.
     body:{answers:[[label]]}, headers:{"Content-Type":"application/json"}, query:{directory}}`，
     `answers` 是**按问题顺序每问一个字符串数组**（校验原文 `answers must be strings, e.g. [["option1"]]`，
     TUI 自己发的就是这个）。实测还纠正了批次 2 记的载荷：选项是 `{label, description}`，没有 `multiSelect`。
-    *Rule*：写路径第一次实测必须落在一个事先说清"这是测试"的问题上，别拿用户真问题试；POST 只在用户
-    真点过卡片之后发（红线 4），`×` 不 POST reject；`question.replied` 一到就放弃挂着的连接与任何还没
-    发出的 POST，否则会把用户已经答完的问题再答一次。见 `docs/adr/0019`、
-    `docs/codearts-question-answer-entry.md`。
+    *Rule*：POST 只在用户真点过卡片之后发（红线 4），`×` 不 POST reject；`question.replied` 一到就放弃
+    挂着的连接与任何还没发出的 POST，否则会把用户已经答完的问题再答一次。
+    **写路径已按这条规矩实测通过**（2026-11-20 三次真会话提问，`3931254`）：点选项 →
+    `question.reply ok … answers=[["是，开始测试"]] in 12ms`，自由文本 → `answers=[["我不想听 我不想听"]] in 9ms`，
+    两次都由内核紧接着发布 `question.replied` 证明被接受；点 `×` 那次只有 `question.hold -> nothing`、
+    没有任何 POST，TUI 提示仍在（`Answer decision=void`）。全程 0 个 `kernelError`、0 个 timeout、
+    3 条 `conn-handled action=question-ca` 0 条重绑。别在这上面再加"重试补发"的逻辑——那等于替用户答题。
+    见 `docs/adr/0019`、`docs/codearts-question-answer-entry.md`。
 
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 

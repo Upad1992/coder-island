@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-11-20 晚；批次 1+2 已验收收口，批次 3 就地作答已实现并部署，差真会话第一次测量）
+# 交接说明（截至 2026-11-20 晚；批次 1+2 已收口，批次 3 就地作答已实现并真会话实测通过，等你肉眼确认卡片表现）
 
 新会话从这里开始读。长期规则在 `AGENTS.md`（自动注入）；需求 `SRS.md`，术语 `GLOSSARY.md`，
 卡片动作 `docs/card-actions.md`，决策 `docs/adr/`（CodeArts 卡量治理 = 0014，ZCode = 0015，
@@ -28,12 +28,16 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 - 连带修掉两个行显示问题：`/new` 后旧行滞留（注册表按 pid 收敛，`replacedCodeArtsSessionIds`）；
   问题卡挂起时行仍显示 running（视图层 `needsAttention = hasPendingPermission || hasPendingAsk`，
   停 CometTrail、出橙色 `?`）。
-- **批次 3 步骤 2 已实现并部署，等第一次真会话测量**（`3931254`）。一问一-卡可作答：asked 只有一个
-  问题且带 requestID → 插件走 `request("question-ca", …)` 持连接有界等待；点选项 → 答复体
-  `{"answers":[[label]]}` → 插件 `client._client.post("/question/{requestID}/reply")`。多问题、无 id、
-  解析不出、`×`、TTL、关掉通知六种情况一律不发 POST（红线 4）；`question.replied` 到 → 按 requestID
-  退休那条连接。全过程与落成形状 `docs/codearts-question-answer-entry.md` §5，决策
-  `docs/adr/0019`，卡片语义已写进 `docs/card-actions.md` §2/§3/§5/§6。
+- **批次 3 步骤 2 已实现，且写路径真会话实测通过**（`3931254`，用户跑了三次提问）。一问一卡可作答：
+  asked 只有一个问题且带 requestID → 插件走 `request("question-ca", …)` 持连接有界等待；点选项 →
+  答复体 `{"answers":[[label]]}` → 插件 `client._client.post("/question/{requestID}/reply")`。
+  实测三次分别是 `question.reply ok … answers=[["是，开始测试"]] in 12ms`（点选项）、
+  `… answers=[["我不想听 我不想听"]] in 9ms`（自由文本，步骤 3 因此一并验掉）、
+  点 `×` 只有 `question.hold -> nothing` + app 侧 `Answer decision=void`，没有任何 POST。
+  内核每次都紧接着发 `question.replied` 证明答案被接受；0 `kernelError`、0 timeout、0 重绑。
+  六种不答结尾（`×`/TTL/关通知/解析不出/多问题/无 id）都不发 POST（红线 4）。全过程
+  `docs/codearts-question-answer-entry.md` §5，决策 `docs/adr/0019`，卡片语义在
+  `docs/card-actions.md` §2/§3/§5/§6。
 - 测试状态：ParserTests **83/83**（本轮新增 6 条：CodeArts 答复体、空答复不作答复、Claude 形状未变、
   `×` 分叉、`question-ca` 早期派发、其余动作仍等 EOF）；`bun scripts/codearts-filter.test.ts` 全绿
   （本轮新增 14 条：`questionAskMode` 4 条 + `questionAnswersToPost` 10 条）。
@@ -55,14 +59,15 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
   `scripts/codearts-filter.test.ts`。一次性探针在 `/tmp/ca-probe/`（`nb_probe.swift` 证 O_NONBLOCK 继承、
   `question-card-probe.py` 驱动问题卡、`transport_probe.py` 复现 Bun 时序）。
 
-## 2. 下一步（批次 3：实现已部署，差真会话的第一次就地作答测量）
+## 2. 下一步（批次 3：就地作答已实测通过，剩用户肉眼确认 + 多问题的产品决定）
 
 | 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
 | 0 | ~~待用户肉眼验收~~ **已确认符合预期**（2026-11-20 晚）：橙色 `?` 取代彗星、紧凑条同样纳入问题卡 → 批次 2 收口 | `34eed55` | |
 | 1 | ~~可行性实测~~ **两轮测完，结论可用**；探测代码已随步骤 2 删除 | `9504ac6` → 删于 `3931254` + `docs/codearts-question-answer-entry.md` + `docs/adr/0019` | 现场：`question.probe no-list hasQuestion=undefined`（ctx.client 没有 question 命名空间）→ 改走 `client._client.get({url:"/question"})` 后 1ms 返回、挂起那条就在列表里。`serverUrl=http://localhost:4096/` **是名义值**：`lsof -nP -iTCP:4096 -sTCP:LISTEN` 无输出、外部 `curl` 连不上【实测】，所以 app 直连这条路确认死，答复必须借插件 |
-| 2 | **就地作答已实现并部署，等真会话的第一次测量**（**这是测试**：必须落在一个允许被答掉的问题上） | `3931254`：插件 `coder-island.ts`（`questionAskMode` / `questionAnswersToPost` / `postQuestionAnswer`）+ `HookServer.swift`（`case "question-ca"`、`buildAskReplyBody`、`buildAskCancelBody`）+ `HookServerSocket.swift`（`pluginHeldActions`） | 三条硬约束都落了地：① 默认不答（六种结尾全回 `{}`，`questionAnswersToPost` 认不得就不发）；② `question.replied` → 按 requestID 退休那条连接；③ `×` 对 CodeArts 是作废不是 reject。测量判据：diag 出现 `question.reply ok id=que_… answers=[["…"]]` 且**没有** `kernelError=` ＋ TUI 那份提示消失 ＋ heartbeat 计数 `question.replied` +1。`kernelError=` = 载荷形状不对（`answers` 的层序）；`question.reply timeout`（5s）= 写操作在此上下文不返回，改设计由被 await 的钩子承载；`question.hold -> nothing` 出现在用户明明点了 = 连接/卡片配错线，查 `rebindTarget` 与退休路径 |
-| 3 | 自由文本答案：**代码已经支持，缺一次实测** | 卡片那条自定义输入框 → `answerAsk` → `{"answers":[["输入文本"]]}` | TUI 自己发的就是同一个形状（`answers` 每问一个字符串数组，实测选项还带 `description`、载荷里**没有** `multiSelect`），所以不必再改代码；下一步测量顺手让用户在输入框里打字而不是点选项，就能把这条也钉死。多选仍是缺口：CodeArts 载荷没有 `multiSelect`，卡片一次只收一个答案 |
+| 2 | ~~就地作答实现 + 第一次测量~~ **已实现且真会话实测通过**（用户三次提问：点选项 / 自由文本 / 点 `×`） | `3931254`：插件 `coder-island.ts`（`questionAskMode` / `questionAnswersToPost` / `postQuestionAnswer`）+ `HookServer.swift`（`case "question-ca"`、`buildAskReplyBody`、`buildAskCancelBody`）+ `HookServerSocket.swift`（`pluginHeldActions`） | 三条硬约束都验到了：① 点选项才 POST（`question.reply ok … answers=[["是，开始测试"]] in 12ms`，0 `kernelError`、0 timeout、0 重绑）；② 内核每次紧接着发 `question.replied`，答案确被接受；③ 点 `×` 只有 `question.hold -> nothing` + app 侧 `Answer decision=void`，什么都没发。**只剩用户肉眼确认卡片表现**：选项是不是可点、点了之后 TUI 那份提示是否立刻消失、`×` 之后是否仍留在 TUI 等自己答 |
+| 3 | ~~自由文本答案~~ **顺带实测通过**：它和选项走同一个 `answers` 形状，代码没为它单独改过 | 卡片自定义输入框 → `answerAsk` → `{"answers":[["我不想听 我不想听"]]}`（9ms） | 剩下的只是 CodeArts 载荷本身没有 `multiSelect`，所以没有多选可支持（`docs/known-gaps.md`） |
+| 3b | 多问题一次问完时仍只读：要不要做多问卡片形态（逐问翻页 / 一次列完 / 只跳回）是**产品决定**，不是实现疏漏 | `questionAskMode` 的 `notify` 分支 + `AskCardSwiftUI` | 决定之前别改代码：现在的兜底行为就是批次 2 的行为，可用、不误导 |
 | 4 | 顺手观察：批次 1 的结构性遗留——accept 与 handler 共用一条串行队列（`HookServer.swift:21`），backlog 128 只是拉大窗口 | `HookServerSocket.swift` | 真会话若仍有 `-> ask` 残留再做 |
 | 5 | 验收通过后合并 stable + 打 tag | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
 
@@ -71,9 +76,10 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 - `question.asked` properties：`{sessionID, id, messageID, callID, toolCallId, questions:[{question, header?, options:[{label, description}]}], tool:{messageID, callID}}`
   （`description` 与 `tool` 是第 2 轮真会话 `raw=` 里实测到的，批次 2 记的更窄）
 - `question.replied` / `question.rejected` properties：`{sessionID, requestID}`；asked 侧的 requestID 字段名是 `id`
-- 答复入口（实测可用的是只读那一半）：`client._client.get({url:"/question", query:{directory}})` → `{data:[…]}`；
-  写的一半逐字段取自二进制：`client._client.post({url:"/question/{requestID}/reply", path:{requestID},
+- 答复入口两半都实测可用：只读 `client._client.get({url:"/question", query:{directory}})` → `{data:[…]}`（1ms）；
+  写 `client._client.post({url:"/question/{requestID}/reply", path:{requestID},
   body:{answers:[[label]]}, headers:{"Content-Type":"application/json"}, query:{directory}})`
+  ——真会话点选项 12ms、自由文本 9ms 返回，内核随即发布 `question.replied`【实测】。`reject` 那条我们**不用**
 - **插件 ctx 里没有 `client.question`**（第 1 轮实测）；`ctx.client` 实测 22 个命名空间：
   `_client global project pty config tool instance path vcs session command provider find file app mcp lsp formatter tui auth event directory`
 - `ctx.serverUrl=http://localhost:4096/` 是名义值：`lsof` 无 4096 监听、外部 `curl` 连不上【实测】→ app 不能直连
@@ -87,13 +93,14 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 ## 3. 新会话提示词（可直接粘贴）
 
 ```
-CodeArts 通知卡：批次 1（传输层 EAGAIN 当 EOF，AGENTS §7.1 item 29 + docs/adr/0017）与批次 2
-（问题卡 relay、/new 会话跟随、行显示等待；item 30 + docs/adr/0018 +
-docs/codearts-question-cards.md）都已验收收口。批次 3 可行性实测结论是"可用"（item 31：插件 ctx 没有
-client.question；item 32：改用 client._client，只读 GET 实测 1ms 返回；serverUrl 是名义值、外部打不进，
-全过程 docs/codearts-question-answer-entry.md，决策 docs/adr/0019），就地作答也已实现并部署（3931254：
-question-ca 有界持连接 + 可点卡 + 插件 POST /question/{requestID}/reply；六种结尾一律不答 = 红线 4；
-× 对 CodeArts 是作废不是 reject；探测代码已删）。ParserTests 83/83、插件 fixtures 全绿、
-transport bench 200/200 acked。现在只差**真会话的第一次测量**，而且它必须落在一个说清了"这是测试"的
-提问上——判据与失败出路见 HANDOFF §2 步骤 2/3。不要为了一次通过而放宽 questionAnswersToPost 的校验。
+CodeArts 通知卡三批全部完成并真会话实测：批次 1 传输层把 EAGAIN 当 EOF（AGENTS §7.1 item 29 +
+docs/adr/0017），批次 2 问题卡 relay 与 /new 会话跟随（item 30 + docs/adr/0018），批次 3 就地作答
+（item 31 插件 ctx 没有 client.question、item 32 改用 client._client 且 serverUrl 无监听；
+docs/adr/0019 + docs/codearts-question-answer-entry.md；代码 3931254）。批次 3 三次测量全过：
+点选项 12ms、自由文本 9ms 都得到 question.reply ok 且内核回了 question.replied；点 × 只有
+question.hold -> nothing，什么都没发给内核（红线 4 保住）。ParserTests 83/83、插件 fixtures 全绿、
+transport bench 200/200 acked、插件三处 MD5 一致。现在只剩两件小事：① 向用户确认卡片表现——选项可点、
+点完 TUI 那份提示立刻消失、× 之后问题仍留在 TUI 等他自己答；② 一次问多个问题目前退回只读 + 跳回，
+要不要做成可作答是产品决定，动手前先问用户要哪种形态（逐问翻页 / 一次列完 / 就保持跳回）。
+合并 stable 与打 tag 归用户做，不要代劳。
 ```
