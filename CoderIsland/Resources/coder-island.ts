@@ -3,11 +3,13 @@
 // Installed at ~/.codeartsdoer/plugins/coder-island.ts. CodeArts is a fork of
 // opencode and loads external plugins from that directory at startup.
 //
-// The plugin does three things: announce the session so Coder Island can show
-// a row for it, relay "this turn ended", and suppress permission cards that
+// The plugin does four things: announce the session so Coder Island can show
+// a row for it, relay "this turn ended", suppress permission cards that
 // the kernel is about to allow on its own (see docs/codearts-card-volume.md —
 // measured 2026-11-20: the hook fires BEFORE the kernel evaluates its ruleset,
-// so every ruleset-allowed read/glob/… used to draw a no-op card).
+// so every ruleset-allowed read/glob/… used to draw a no-op card), and relay
+// the kernel's question events so the notch can show them
+// (docs/codearts-question-cards.md).
 //
 // Hard rule (AGENTS.md §7.1 item 20): nothing here may await indefinitely.
 // `permission.ask` is awaited serially by the kernel, so a hung handler wedges
@@ -164,8 +166,9 @@ function questionRelay(
   }
 }
 
-/// TEMPORARY (batch 3 feasibility probe, HANDOFF.md §2 step 1): where, in this
-/// process, does a pending question become answerable at all?
+/// TEMPORARY (batch 3 feasibility probe, HANDOFF.md §2 step 1 — done, and
+/// ADR 0019 point 5 says delete it when in-place answering lands): where, in
+/// this process, does a pending question become answerable at all?
 ///
 /// Round 1 measured `no-list` (2026-11-20, ses_e079c304, pid 71374): `ctx.client`
 /// is an object but `ctx.client.question` is `undefined` — the question namespace

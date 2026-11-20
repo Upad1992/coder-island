@@ -293,6 +293,23 @@ Do NOT test: UI views, AppleScript jump, window layer.
     *Rule*：设计插件侧调用前先 `Object.keys` 把 ctx 表面打一行 diag，别照 SDK 声明或文档写代码；
     第 2 轮探测（`9504ac6`）就是先打 `clientKeys/coreKeys/via/serverUrl` 再决定只读入口。
 
+32. **CodeArts 就地作答的入口 = 插件内 `client._client`，`ctx.serverUrl` 只是名义值**（实测 2026-11-20，
+    item 31 的第 2 轮）：`client._client.get({url:"/question"})` 在提问挂起时 **1ms 返回**，挂起那条就在
+    里面（`get ok rows=1 pendingInList=true`），没撞上 item 20 的挂起。`ctx.client` 实测 22 个命名空间
+    （`_client global project pty config tool instance path vcs session command provider find file app
+    mcp lsp formatter tui auth event directory`）——**没有 `question`**，`_client` 才有全套 HTTP 动词。
+    `ctx.serverUrl` = `http://localhost:4096/`，但 `lsof -nP -iTCP:4096 -sTCP:LISTEN` 无输出、外部 `curl`
+    连不上（两种测法都复核了 ADR 0018 的"不开监听"）：那次 GET 成功是**进程内** fetch 桥，
+    所以 app 想自己 POST 是死路，答复必须借插件。
+    载荷形状【二进制】：`post({url:"/question/{requestID}/reply", path:{requestID},
+    body:{answers:[[label]]}, headers:{"Content-Type":"application/json"}, query:{directory}}`，
+    `answers` 是**按问题顺序每问一个字符串数组**（校验原文 `answers must be strings, e.g. [["option1"]]`，
+    TUI 自己发的就是这个）。实测还纠正了批次 2 记的载荷：选项是 `{label, description}`，没有 `multiSelect`。
+    *Rule*：写路径第一次实测必须落在一个事先说清"这是测试"的问题上，别拿用户真问题试；POST 只在用户
+    真点过卡片之后发（红线 4），`×` 不 POST reject；`question.replied` 一到就放弃挂着的连接与任何还没
+    发出的 POST，否则会把用户已经答完的问题再答一次。见 `docs/adr/0019`、
+    `docs/codearts-question-answer-entry.md`。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
