@@ -240,6 +240,13 @@ Do NOT test: UI views, AppleScript jump, window layer.
     实测 28 次/会话）驱动，且同样要按 sessionID 过滤——白发卡修掉后，旧的「每步弹卡」不再
     顺手把行翻成 running，没有 busy 转发行就整场停在 Ready（实测 2026-11-20）。
 
+27. **本工作目录常有并行会话切换分支**（实测 2026-11-20）：本会话建好 `fix/codearts-card-volume`
+    8 分钟后，另一个会话把它切回 stable（reflog 可见还去过 feat/zcode-notification、
+    feat/qoder-cn-notification），此后本轮 9 个提交全部直接落在 stable 上，工作分支空壳停在
+    创建点，直到打 tag 时才发现。*Rule*：每次 `git commit` 前先 `git branch --show-current`
+    确认落点；并行任务请用 `git worktree` 各占一个目录，不要共用一个工作目录切来切去。
+    发现分支与预期不符时**不要回卷引用**——其他会话可能正踩在上面，先把事实报给用户。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the
