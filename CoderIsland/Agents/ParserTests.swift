@@ -932,7 +932,12 @@ enum ParserTests {
                 let ourStop = stopEntries.count == 2 ? stopEntries[1] : nil
                 let ourStopCommand = (ourStop?["hooks"] as? [[String: Any]])?
                     .first?["command"] as? String
-                let lifecycleCounts = HookInstaller.zcodeEventHookNames.map {
+                let lifecycleCounts = HookInstaller.zcodeEventHookNames
+                    // "Stop" already carries the user's entry, so it must
+                    // count 2 — asserted above via stopEntries. Everything
+                    // else had no prior entry and must hold exactly ours.
+                    .filter { $0 != "Stop" }
+                    .map {
                     (events[$0] as? [[String: Any]])?.count ?? -1
                 }
                 return stopEntries.count == 2

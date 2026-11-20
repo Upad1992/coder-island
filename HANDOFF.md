@@ -1,49 +1,59 @@
-# 交接说明（截至 2026-11-20 晨；ZCode 通知 e2e 全部实测通过，幻影行修复已上线，待用户最终确认）
+# 交接说明（截至 2026-11-20；ZCode 通知 e2e 通过并合入 stable，CodeArts 双修复同支，tag v0.12-zcode）
 
 新会话从这里开始读。项目背景与长期规则在 `AGENTS.md` —— 自动注入，不用再读；
-需求见 `SRS.md`，术语见 `GLOSSARY.md`，决策 `docs/adr/`（本轮新增 **0014**）。
-**本文件只记录当前精确位置和下一步的落点，每轮整篇重写。**
+需求见 `SRS.md`，术语见 `GLOSSARY.md`，决策 `docs/adr/`（**编号更正：CodeArts 卡量治理 =
+0014，ZCode 接入 = 0015**；两者曾各自占用 0014，合并时已改号）。**本文件只记录当前精确位置
+和下一步的落点，每轮整篇重写。**
 
 ## 1. 现在在哪
 
-- **worktree**：`~/Workspace/IndependentProject/coder-island-zcode`（主 checkout 在
-  `coder-island/`，仍停在 `stable`）。分支 `feat/zcode-notify`，基于 stable（b1b7d85）。
-  用户规则：**只在该 worktree 操作，不切换分支**。
-- 本轮任务（用户指定）：给 ZCode 加通知——权限请求 / 结束会话时通知 + 跳回，参考 Trae。
-- 提交链：`5b9027d`（功能）、`8cfdafe`（ADR+HANDOFF）、`84c27a0`（幻影行修复）。
-- `/Applications/Coder Island.app` 已装 zcode 构建并在运行；旧 stable 版备份在
-  `~/Library/CoderIslandAppBackups/20261120-081431/`。
+- worktree 布局：主 checkout（`coder-island/`）在 `stable`；`coder-island-zcode` 在
+  `feat/zcode-notify`（本轮 worktree，用户规则：操作限于本 worktree）；`coder-island-qoder`
+  是另一会话的 `feat/qoder-notifications`，勿动。
+- 本轮把 **ZCode 通知**（feat/zcode-notify）与 **CodeArts 卡量治理**（stable 上 10 个提交）
+  合并：stable 并入 feat/zcode-notify 解冲突后，stable 快进到合并点，tag **`v0.12-zcode`**。
+- ZCode 提交链：`5b9027d`（功能）、`8cfdafe`（ADR）、`84c27a0`（幻影行修复）、
+  `aa9f6dc`（ADR 实测回填）+ 合并提交（含一条漏提交的 ParserTests 断言修正）。
+- `/Applications/Coder Island.app` = 合并后构建：**同时含** CodeArts 三项修复
+  （白发卡过滤、子会话 idle 按 sessionID 过滤、busy 行状态驱动）与 ZCode 全套。
+  此前 zcode 构建曾覆盖掉 CodeArts 修复，本次合并重装已恢复。
+- 旧 stable 备份：`~/Library/CoderIslandAppBackups/20261120-081431/`。
 
-## 2. e2e 验收结果（2026-11-20 晨，全部 measured）
+## 2. ZCode 验收结果（2026-11-20 晨，全 measured，ADR 0015 证据表）
 
 | 链路 | 证据 |
 |---|---|
-| UserPromptSubmit / PostToolUse → 会话行 | ingress log 逐条落行，行直接出现在刘海 |
-| PermissionRequest → 只读卡 | `PermissionRequest` + `NoticeCard` 同秒；payload 形状已实测（snake/camel 双键、cwd、tool_use_id） |
-| **红线：`{}` 不放行** | 用户确认 ZCode 自己的对话框照常弹出；工具 33s 后才执行；yolo 模式下普通 Bash 根本不产生 PermissionRequest，无从放行 |
-| 答复后精确撤卡 | `Retire reason=tool-completed age=33s`（tool_use_id 精确匹配） |
+| UserPromptSubmit / PostToolUse → 会话行 | ingress log 逐条落行 |
+| PermissionRequest → 只读卡 | `PermissionRequest`+`NoticeCard` 同秒；payload snake/camel 双键、cwd、tool_use_id 实测 |
+| **红线：`{}` 不放行** | 用户确认 ZCode 自弹对话框；工具 33s 后才执行；yolo 下普通 Bash 不产生 PermissionRequest |
+| 答复后精确撤卡 | `Retire reason=tool-completed age=33s`（tool_use_id 匹配） |
 | 点卡跳回 | 用户确认切回 ZCode |
-| Stop → 完成通知 | `00:25:47 Stop`，用户确认触发；**排队消息不结束 turn**——agent 未结束时提交的消息不产生 UserPromptSubmit/Stop |
-| 压缩幻影行 | 两条一次性 sid 的 SessionStart 曾各建一行 → `84c27a0` 修复：SessionStart 只作心跳不建行 |
+| Stop → 完成通知 | `00:25:47 Stop`；**排队消息不结束 turn**——未结束时提交的消息无 UserPromptSubmit/Stop |
+| 压缩幻影行 | 一次性 sid 的 SessionStart 曾各建一行 → 84c27a0：SessionStart 只作心跳不建行 |
 
-## 3. 下一步
+## 3. CodeArts 状态（承接 stable 版交接）
 
-| 序 | 任务 | 说明 |
-|---|---|---|
-| 1 | 用户确认刘海只剩一行 ZCode | 修复版已上线（app 重启清了内存注册表）；本会话下次实质事件会重建本会话的行 |
-| 2 | 用户日常使用观察几天 | 重点：完成音不误报（排队消息不再触发）、卡片量合理（yolo 下应很少） |
-| 3 | 验收通过后合入 stable / tag | **只有用户能做**（push/tag/merge 不归 agent） |
+- 白发卡过滤（`131f366`）、子会话 idle 过滤（`d9a1ec4`）、busy 行状态驱动（`d88ef26`）
+  均在 stable；插件已部署 `~/.codeartsdoer/plugins/`；真会话验收见
+  `docs/codearts-card-volume.md` §3。ADR = `docs/adr/0014`。
+- ed_write 卡形态补测（可选）、socket 死线率观察（§9.2）仍在待办。
 
-## 4. 已知边界（不是 bug，是设计）
+## 4. 待办
 
-- 会话行 30 分钟无 hook 事件即消失；空闲会话没有完成通知（事件驱动，无事件即无通知）。
-- 「跳到对应会话」未做——ZCode 无已验证的定位手段，用户已同意放弃。
-- 压缩会话现在不建行，但若某真实会话只有 SessionStart（一句没说），行延迟到首次活动。
+| 序 | 任务 | 位置 | 状态 |
+|---|---|---|---|
+| 1 | ZCode 日常观察几天：完成音不误报、卡量合理、无幻影行 | —— | 用户自然使用 |
+| 2 | CodeArts 行状态双修复的观察确认 | `AgentManager.swift` session.status case | 等用户自然遇到 |
+| 3 | ed_write 卡形态补测（可选） | `docs/codearts-card-volume.md` §3 | 有空再测 |
+| 4 | hook socket 死线率当日偏高 | `docs/codearts-investigation.md §9.2` | 另案观察 |
+| 5 | push | —— | **只有用户能做** |
+| 6 | 7.3 auto mode 真机测 / Warp-Ghostty 跳回 / iTerm2 无提示 | 各 ADR | 维持原状 |
 
 ## 5. 新会话提示词（可直接粘贴）
 
 ```
-ZCode 通知已 e2e 验收（ADR 0014 证据表全 measured）。等用户观察几天后合入。
-如出现「ZCode 再也不通知」，从 hook-ingress.log 和 hook-payloads.log（/permission-zc 段）查起。
-AGENTS.md 自动注入。
+ZCode 通知（ADR 0015）与 CodeArts 修复（ADR 0014）都已合入 stable（v0.12-zcode）。
+ZCode 出问题从 hook-ingress.log 和 hook-payloads.log（/permission-zc 段）查起；
+CodeArts 卡量看 docs/codearts-card-volume.md。先问我要做什么。
+跳回话题先读 docs/adr/0013；Warp / Ghostty 已关闭，不要重开。AGENTS.md 自动注入。
 ```

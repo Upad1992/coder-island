@@ -63,7 +63,7 @@ extension AgentType {
     /// state in SQLite; the answer never leaves the GUI, so notify + jump only.
     /// ZCode is a GUI whose hooks fire but are answered in its own dialog: we
     /// relay the PermissionRequest as a read-only card and reply "no decision"
-    /// immediately, so approve is not offered (ADR 0014).
+    /// immediately, so approve is not offered (ADR 0015).
     var capabilities: Set<AgentCapability> {
         switch self {
         case .claudeCode: return [.notify, .approve, .jump]

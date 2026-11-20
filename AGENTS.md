@@ -222,6 +222,31 @@ Do NOT test: UI views, AppleScript jump, window layer.
     (d) a subagent inherits none of the main session's context, so every directory it must
     rediscover is paid for once per agent. Analysis: `docs/subagent-runaway-analysis.md`.
 
+25. **CodeArts 的 `permission.ask` 钩子在内核求值之前触发**（实测 2026-11-20，diag 卡片时间与内核
+    `evaluated → action=allow` 同毫秒配对）。内核 ruleset 里厂商模板早就放行
+    read/glob/grep/webfetch/external_directory(+_read)，所以这些卡是白发卡：答不答都不改变结果，
+    TUI 连弹窗都没有。两个连带事实：run mode（manual/auto/full-access）只是 bash_mode 开关，只注入
+    `bash:*` 规则，管不到文件权限；`edit` 的 ruleset 判定也是 allow，但真闸门是独立的 apply-patch
+    对话框——按 ruleset 过滤必须配 permission 白名单，否则误杀就地审批。
+    修复与验证见 `docs/codearts-card-volume.md`、`docs/adr/0014`。
+
+26. **CodeArts 子会话与主会话共享同一条总线**（实测 2026-11-20）：内核会在任务中途派生
+    「Auto-Memory Extraction」子会话（`parentID=ses_silent`，全 deny 权限）写记忆，子会话结束
+    也会向总线发布自己的 `session.idle`。插件转发 idle **必须按 `sessionID` 过滤**，否则子会话
+    一结束，主会话的行就被翻成 Just finished——ses_e09c 实测：子 idle 07:49:39，主会话实际
+    跑到 07:51:55 才真正结束。同理，插件启动时锁定 sessionId 只认第一个 `session.created`，
+    不能被子会话抢占。
+    另一面：行状态的**运行中**信号要用内核的 `session.status`（属性 `{status:{type:"busy"}}`，
+    实测 28 次/会话）驱动，且同样要按 sessionID 过滤——白发卡修掉后，旧的「每步弹卡」不再
+    顺手把行翻成 running，没有 busy 转发行就整场停在 Ready（实测 2026-11-20）。
+
+27. **本工作目录常有并行会话切换分支**（实测 2026-11-20）：本会话建好 `fix/codearts-card-volume`
+    8 分钟后，另一个会话把它切回 stable（reflog 可见还去过 feat/zcode-notification、
+    feat/qoder-cn-notification），此后本轮 9 个提交全部直接落在 stable 上，工作分支空壳停在
+    创建点，直到打 tag 时才发现。*Rule*：每次 `git commit` 前先 `git branch --show-current`
+    确认落点；并行任务请用 `git worktree` 各占一个目录，不要共用一个工作目录切来切去。
+    发现分支与预期不符时**不要回卷引用**——其他会话可能正踩在上面，先把事实报给用户。
+
 ## 7.2 Researching platform behaviour (docs lag; the binary doesn't)
 
 For every agent CLI except Claude Code, **treat its docs as possibly stale** and verify against the

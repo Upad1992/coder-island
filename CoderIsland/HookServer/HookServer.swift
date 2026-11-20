@@ -310,7 +310,7 @@ class HookServer {
             // answered "no decision" immediately and never holds the
             // connection. ZCode still shows its own prompt; the card ends
             // when the session's PostToolUse / PostToolUseFailure / Stop
-            // proves the call is no longer blocked, or by TTL (ADR 0014).
+            // proves the call is no longer blocked, or by TTL (ADR 0015).
             HookServer.dumpPayload(path: "/permission-zc", body: body)
 
             let toolName = (json["tool_name"] as? String)

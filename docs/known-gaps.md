@@ -33,13 +33,18 @@
 
 ## CodeArts
 
-- **默认配置下几乎每个工具调用都出卡**：`codearts_cli.json` 没有 permission 规则时，
-  `read` / `glob` 这类读操作也会问（实测一轮任务连出 8 张卡）。卡量远大于 Claude。
-  **不改用户配置**，只把可行的规则片段与实测边界写在
-  `docs/codearts-investigation.md §11`，是否应用由用户自己决定。
-- **回合结束后的记忆写入仍会出卡**：CodeArts 在 `~/.codeartsdoer/memory/<会话目录>/`
-  下写记忆文件，对工具层是项目目录外的 `write`，于是「任务已经做完」之后还会再要一次权限，
-  容易被当成新任务。
+- **白发卡（2026-11-20 已修，待真会话确认）**：内核先触发插件钩子、后评估自己的 ruleset，
+  而 ruleset 本来就放行 read/glob/grep/webfetch/external_directory(+_read)——这些卡答不答都
+  不改变结果。插件现在按钩子 input 里的 ruleset 跳过它们（`docs/adr/0014`、
+  `docs/codearts-card-volume.md`）。旧结论「配置缺 permission 规则导致读要问」已推翻，
+  `docs/codearts-investigation.md §11` 只剩实测边界还有效。
+- **真问询卡仍会出**：`edit`（独立 apply-patch 闸门，就地审批的意义所在）、
+  `external_directory_write`、`dotfile`（ruleset 判定是 ask，TUI 真弹）。这是设计行为，不是 bug。
+- **回合结束后的记忆写入仍会出 edit 卡**：CodeArts 在 `~/.codeartsdoer/memory/<会话目录>/`
+  下写记忆，出卡形态是 `external_directory`（内核本来就放行，已随白发卡一起被过滤）+
+  `edit`（真问询）。「任务做完后又来一张卡」的困惑只剩 edit 这一张，且它需要人看。
+- **会话内「始终允许」后的白发卡未修**：内核把当次会话的 always 批准并入求值，但那部分不随
+  钩子 input 下发，插件看不到。量小（ed_write/dotfile），先不动。
 
 ## DuMate
 
