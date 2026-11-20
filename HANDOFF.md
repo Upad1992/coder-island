@@ -1,4 +1,4 @@
-# 交接说明（截至 2026-11-20 深夜；批次 1+2+3 全部完成并验收，只剩你合并 stable 与打 tag）
+# 交接说明（截至 2026-11-20 深夜；CodeArts 三批修复已合并进 stable 并打 tag `v0.14-codearts-answer`，本 worktree 可收尾）
 
 新会话从这里开始读。长期规则在 `AGENTS.md`（自动注入）；需求 `SRS.md`，术语 `GLOSSARY.md`，
 卡片动作 `docs/card-actions.md`，决策 `docs/adr/`（CodeArts 卡量治理 = 0014，ZCode = 0015，
@@ -13,7 +13,12 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
   `3ef7b74` 批次 1 docs → `06373cf` **批次 2 问题卡** → `8e6247e` **`/new` 会话跟随** →
   `12470a3` **旧行收敛** → `34eed55` **行显示等待（用户已肉眼验收）** → `d9a822a`+`21b53db` 批次 2 入档 →
   `fc9e3ff` **探测第 1 轮** → `bcfed6e` docs → `9504ac6` **探测第 2 轮（记 ctx.client 表面）** →
-  `093eb2a` docs（item 31）→ `f413c7f` docs（ADR 0019 + 探测文档 + item 32）→ `3931254` **批次 3 步骤 2 就地作答实现** → 本条 docs 提交。
+  `093eb2a` docs（item 31）→ `f413c7f` docs（ADR 0019 + 探测文档 + item 32）→ `3931254` **批次 3 步骤 2 就地作答实现** →
+  `68dd2f3` docs（卡片语义与缺口）→ `172ce14` docs（三次实测结论 + item 32 改写）→ `c83c301` docs（验收收口）→ 本条 docs 提交。
+  **合并与发布**：`stable` = `76c158b`（`--no-ff` 合并提交，`git diff --stat fix/… stable` 为空 = 已验证的树与 stable 完全一致），
+  注释标签 `v0.14-codearts-answer` 指向它。合并是在 stable 自己的 worktree
+  `~/Workspace/IndependentProject/coder-island/` 里做的（那边只有未跟踪的 `.codeartsdoer/`，没被碰）。
+  **没有 push**：`stable` 没有上游，`origin` = 用户 fork，是否推由用户决定。
 - 任务来源【用户报】：CodeArts 在 TUI 内弹提问（图1）或权限问询（图2）时 Island 不弹卡、行停 running，
   只有少数情况弹卡（图3）。批准分 3 批按序执行：① 权限卡投递可靠性 ② 问题转成卡片 ③ 问题就地作答。
 - **批次 1 已验收**（A/B 各 200 次「connect→0–80ms 随机间隔→写」：修复前 `1 acked / 198 EPIPE /
@@ -60,7 +65,7 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
   `scripts/codearts-filter.test.ts`。一次性探针在 `/tmp/ca-probe/`（`nb_probe.swift` 证 O_NONBLOCK 继承、
   `question-card-probe.py` 驱动问题卡、`transport_probe.py` 复现 Bun 时序）。
 
-## 2. 下一步（批次 3 已全部验收；只剩用户合并 stable + 打 tag，以及一个可选的结构观察）
+## 2. 下一步（批次 1/2/3 全部验收并已进 `stable` = `76c158b` + tag `v0.14-codearts-answer`）
 
 | 序 | 任务 | 位置 | 说明 |
 |---|---|---|---|
@@ -70,7 +75,7 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 | 3 | ~~自由文本答案~~ **顺带实测通过**：它和选项走同一个 `answers` 形状，代码没为它单独改过 | 卡片自定义输入框 → `answerAsk` → `{"answers":[["我不想听 我不想听"]]}`（9ms） | 剩下的只是 CodeArts 载荷本身没有 `multiSelect`，所以没有多选可支持（`docs/known-gaps.md`） |
 | 3b | ~~多问题要不要可作答~~ **用户已决定：保持只读 + 跳回，不改代码**（2026-11-20 深夜） | `questionAskMode` 的 `notify` 分支 | 这是产品决定而不是实现疏漏：卡片一次只收一个答案，多问退回批次 2 的行为，可用且不误导。理由已写进 `docs/known-gaps.md`；将来若要改，先重开决定再动 `AskCardSwiftUI` |
 | 4 | 顺手观察：批次 1 的结构性遗留——accept 与 handler 共用一条串行队列（`HookServer.swift:21`），backlog 128 只是拉大窗口 | `HookServerSocket.swift` | 真会话若仍有 `-> ask` 残留再做 |
-| 5 | **只剩这一步**：合并 `stable` + 打 tag（提交数以 `git log --oneline stable..HEAD` 为准，本分支含批次 1/2/3 全部实测通过的改动）。tag 命名跟着现有序列走，最新是 `v0.13-qoder`，本轮建议 `v0.14-codearts-answer` | —— | **只有用户能做**；worktree 用完可 `git worktree remove` |
+| 5 | ~~合并 stable + 打 tag~~ **已完成**（用户 2026-11-20 深夜当面授权并指定就做这一件）：`stable` = `76c158b`，注释标签 `v0.14-codearts-answer` | `~/Workspace/IndependentProject/coder-island/` | 剩下的只有两件可选：① 是否 `git push origin stable v0.14-codearts-answer`（stable 目前没有上游，push 归用户）；② worktree 收尾：本目录已无未提交内容，可以 `git worktree remove`，但**先确认没有别的会话还在这里跑** |
 
 批次 3 已钉死的事实（下轮不要重做研究）：
 
@@ -94,13 +99,14 @@ Qoder = 0016，**hook 传输阻塞读 = 0017**，**CodeArts 问题卡只读 = 00
 ## 3. 新会话提示词（可直接粘贴）
 
 ```
-CodeArts 通知卡三批全部完成、真会话实测通过并已由用户验收：批次 1 传输层把 EAGAIN 当 EOF
-（AGENTS §7.1 item 29 + docs/adr/0017），批次 2 问题卡 relay 与 /new 会话跟随（item 30 + docs/adr/0018），
-批次 3 就地作答（item 31 插件 ctx 没有 client.question、item 32 改用 client._client 且读写两半都实测过；
-docs/adr/0019 + docs/codearts-question-answer-entry.md；代码 3931254）。三次动作分别是：点选项
-question.reply ok 12ms、自由文本 9ms、点 × 只 question.hold -> nothing 一条 POST 都没发（红线 4 保住），
-卡面表现用户已确认符合预期。多问题一次问完**由用户决定保持只读 + 跳回**，不是待修项（docs/known-gaps.md）。
-ParserTests 83/83、插件 fixtures 全绿、transport bench 200/200 acked、插件三处 MD5 一致。
-剩下的只有用户自己的动作：合并 stable + 打 tag（建议 v0.14-codearts-answer）。不要代劳合并、tag、push。
-若要开新战场，先读 §2 第 4 行那条可选观察（accept 与 handler 共用串行队列），别顺手改。
+CodeArts 通知卡这条线已经整段收口：三批全部真会话实测通过、用户验收、合并进 stable（= 76c158b）
+并打好注释标签 v0.14-codearts-answer。批次 1 传输层把 EAGAIN 当 EOF（AGENTS §7.1 item 29 + ADR 0017），
+批次 2 问题卡 relay 与 /new 会话跟随（item 30 + ADR 0018），批次 3 就地作答（item 31/32 + ADR 0019：
+插件 ctx 没有 client.question，改用 client._client；点选项 12ms、自由文本 9ms 实测过，× 只作废不 POST）。
+多问题一次问完保持只读 + 跳回是用户决定，不是待修项（docs/known-gaps.md）。
+注意：记下"已合并已打 tag"的这次 HANDOFF 提交留在 fix/codearts-task-card-stuck-running 上，
+stable 里那份 HANDOFF 停在合并前一刻（写着"下一步=合并"）——以 stable 起步的会话读到这里就该知道那步已经做完，
+不要重做合并或再打一次 tag。push 归用户（stable 目前没有上游）。
+如果要开新战场，从 SRS.md §13 的待办或 docs/known-gaps.md 里挑，别顺手改 §2 第 4 行那条可选观察
+（accept 与 handler 共用串行队列）——它只在真会话又出现 `-> ask` 残留时才值得动。
 ```
