@@ -1518,6 +1518,9 @@ class AgentManager: ObservableObject {
     private var workBuddyDBStamp: String?
     /// callId → question text. Keeps the transcript out of the 1 s loop.
     private var workBuddyQuestionCache: [String: String?] = [:]
+    /// Bounds `workBuddyQuestionCache`: a callId is never reused, so without a
+    /// cap the dictionary grows for the life of the process.
+    private static let workBuddyQuestionCacheLimit = 512
 
     /// WorkBuddy is a GUI over the CodeBuddy CLI. Its question tool dispatches
     /// no hook at all (`PreToolUse` and `PermissionRequest` were both measured
@@ -1642,6 +1645,11 @@ class AgentManager: ObservableObject {
         guard let callId = workBuddyPendingCallId(sessionId: sessionId) else { return nil }
         if let cached = workBuddyQuestionCache[callId] { return cached }
         let text = workBuddyQuestionText(sessionId: sessionId, callId: callId)
+        if workBuddyQuestionCache.count >= AgentManager.workBuddyQuestionCacheLimit {
+            // Re-reading the few live transcripts is cheaper than letting this
+            // cache grow for days.
+            workBuddyQuestionCache.removeAll(keepingCapacity: true)
+        }
         workBuddyQuestionCache[callId] = text
         return text
     }
