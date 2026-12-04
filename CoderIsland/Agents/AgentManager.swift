@@ -16,6 +16,19 @@ class AgentManager: ObservableObject {
     private var currentScanInterval: TimeInterval = 3.0
     private var knownSessionIds: Set<String> = []
 
+    /// Every scan runs on this serial queue. Scan bodies keep mutable caches
+    /// (WorkBuddy/DuMate database URLs, stamps and last results) that they
+    /// mutate without locks; two overlapping scans could release a cached
+    /// `URL` while the other thread was reading it. That over-release killed
+    /// the app in `duMateDatabaseURL()` / `scanDuMateSessions()` (crash
+    /// reports 2026-12-02 and 2026-12-04).
+    private let scanQueue = DispatchQueue(label: "com.coderisland.agentScan", qos: .utility)
+    /// Coalesces scan requests. The timer and five hook paths all ask for
+    /// scans; without this gate a scan slower than the interval would let
+    /// requests pile up behind it.
+    private let scanGate = NSLock()
+    private var scanScheduled = false
+
     /// Conversation id → the agent process that reported it through a hook,
     /// and when. The only trustworthy answer to "which conversation is this
     /// process in" — the session file keeps the id from process start and
@@ -103,7 +116,29 @@ class AgentManager: ObservableObject {
     func startMonitoring() {
         scanForSessions()
         rescheduleScanTimer(interval: 3.0)
+        #if DEBUG
+        startScanStressIfRequested()
+        #endif
     }
+
+    #if DEBUG
+    /// Thread-Sanitizer reproducer for the scan-cache race that killed the app
+    /// on 2026-12-02 and 2026-12-04 (over-released `URL` in
+    /// `duMateDatabaseURL()`). With `CODER_ISLAND_STRESS_SCAN=1`, many scan
+    /// requests are fired from concurrent threads so overlapping scans are
+    /// guaranteed instead of waiting hours for a natural overlap. Debug-only.
+    private func startScanStressIfRequested() {
+        guard ProcessInfo.processInfo.environment["CODER_ISLAND_STRESS_SCAN"] == "1" else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            for _ in 0..<25 {
+                for _ in 0..<8 {
+                    self?.scanForSessions()
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+    }
+    #endif
 
     func stopMonitoring() {
         scanTimer?.invalidate()
@@ -320,8 +355,21 @@ class AgentManager: ObservableObject {
     }
 
     private func scanForSessions() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        scanGate.lock()
+        if scanScheduled {
+            scanGate.unlock()
+            return
+        }
+        scanScheduled = true
+        scanGate.unlock()
+
+        scanQueue.async { [weak self] in
             guard let self = self else { return }
+            defer {
+                self.scanGate.lock()
+                self.scanScheduled = false
+                self.scanGate.unlock()
+            }
 
             var activeSessions: [AgentSession] = []
             var activeIds: Set<String> = []
