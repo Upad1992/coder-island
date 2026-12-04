@@ -580,7 +580,7 @@ enum ParserTests {
             },
             LogicTestCase(
                 "Card without a tool call id is never retired by an event",
-                note: "Claude Code's PermissionRequest has no tool_use_id — its cards end by TTL or a dead asker"
+                note: "an id-less card can only be retired once the PreToolUse relay gives it one"
             ) {
                 !HookServer.eventCompletesPendingRequest(
                     eventToolUseId: "call_00_abc",
@@ -590,6 +590,143 @@ enum ParserTests {
                         eventToolUseId: "",
                         pendingToolUseId: ""
                     )
+            },
+            LogicTestCase(
+                "Canonical input key ignores dictionary order",
+                note: "PreToolUse and PermissionRequest are decoded independently; sorted keys make them comparable"
+            ) {
+                let a: [String: Any] = [
+                    "command": "ls -la",
+                    "timeout": 120,
+                    "env": ["B": "2", "A": "1"],
+                ]
+                let b: [String: Any] = [
+                    "env": ["A": "1", "B": "2"],
+                    "timeout": 120,
+                    "command": "ls -la",
+                ]
+                return HookServer.canonicalToolInputKey(a) == HookServer.canonicalToolInputKey(b)
+                    && HookServer.canonicalToolInputKey(a) != nil
+            },
+            LogicTestCase(
+                "A unique fresh PreToolUse call lends its id to the card",
+                note: "the fix for 'answered in the terminal, card waits for TTL' — same session, tool and input"
+            ) {
+                HookServer.inheritedToolUseId(
+                    from: [
+                        RecentPreToolUse(
+                            sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                            toolUseId: "toolu_abc", createdAt: now
+                        )
+                    ],
+                    sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                    now: now
+                ) == "toolu_abc"
+            },
+            LogicTestCase(
+                "No PreToolUse record means no inherited id",
+                note: "older installs without the PreToolUse hook fall back to the old TTL behaviour"
+            ) {
+                HookServer.inheritedToolUseId(
+                    from: [],
+                    sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                    now: now
+                ) == nil
+            },
+            LogicTestCase(
+                "A stale PreToolUse record is never adopted",
+                note: "the same command minutes later must not inherit an old call's id"
+            ) {
+                HookServer.inheritedToolUseId(
+                    from: [
+                        RecentPreToolUse(
+                            sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                            toolUseId: "toolu_old", createdAt: now.addingTimeInterval(-60)
+                        )
+                    ],
+                    sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                    now: now
+                ) == nil
+            },
+            LogicTestCase(
+                "Two identical candidate calls are ambiguous and lend no id",
+                note: "ADR 0006: no evidence is better than the wrong card — TTL handles it"
+            ) {
+                HookServer.inheritedToolUseId(
+                    from: [
+                        RecentPreToolUse(
+                            sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                            toolUseId: "toolu_1", createdAt: now.addingTimeInterval(-2)
+                        ),
+                        RecentPreToolUse(
+                            sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                            toolUseId: "toolu_2", createdAt: now.addingTimeInterval(-1)
+                        ),
+                    ],
+                    sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                    now: now
+                ) == nil
+            },
+            LogicTestCase(
+                "A different session, tool or input never lends its id",
+                note: "exact match only: one field off is a different call"
+            ) {
+                let record = RecentPreToolUse(
+                    sessionId: "s1", toolName: "Bash", inputKey: "{\"command\":\"ls\"}",
+                    toolUseId: "toolu_abc", createdAt: now
+                )
+                return HookServer.inheritedToolUseId(
+                    from: [record], sessionId: "s2", toolName: "Bash",
+                    inputKey: "{\"command\":\"ls\"}", now: now
+                ) == nil
+                    && HookServer.inheritedToolUseId(
+                        from: [record], sessionId: "s1", toolName: "Read",
+                        inputKey: "{\"command\":\"ls\"}", now: now
+                    ) == nil
+                    && HookServer.inheritedToolUseId(
+                        from: [record], sessionId: "s1", toolName: "Bash",
+                        inputKey: "{\"command\":\"pwd\"}", now: now
+                    ) == nil
+            },
+            LogicTestCase(
+                "A user statusLine is chained instead of replaced",
+                note: "one statusLine slot: the wrapper must forward to the command it found"
+            ) {
+                HookInstaller.statusLineChainTarget(
+                    existingCommand: "bash ~/.claude/statusline-command.sh",
+                    savedChain: nil
+                ) == "bash ~/.claude/statusline-command.sh"
+            },
+            LogicTestCase(
+                "Reinstall restores the chain from the saved target",
+                note: "createHookScripts overwrites the wrapper on every launch; the saved chain is what keeps the user's line alive"
+            ) {
+                HookInstaller.statusLineChainTarget(
+                    existingCommand: "/Users/x/.coder-island/hooks/coder-island-statusline",
+                    savedChain: "bash ~/.claude/statusline-command.sh\n"
+                ) == "bash ~/.claude/statusline-command.sh"
+            },
+            LogicTestCase(
+                "A newly configured user statusLine beats the saved chain",
+                note: "editing statusLine while the app is installed must take effect on the next launch"
+            ) {
+                HookInstaller.statusLineChainTarget(
+                    existingCommand: "node ~/status/new.js",
+                    savedChain: "bash ~/.claude/statusline-command.sh"
+                ) == "node ~/status/new.js"
+            },
+            LogicTestCase(
+                "Ours without a saved chain means no chaining",
+                note: "fresh install: the wrapper stays a pure rate-limit collector"
+            ) {
+                HookInstaller.statusLineChainTarget(
+                    existingCommand: "/Users/x/.coder-island/hooks/coder-island-statusline",
+                    savedChain: nil
+                ) == nil
+                    && HookInstaller.statusLineChainTarget(
+                        existingCommand: nil,
+                        savedChain: "   \n"
+                    ) == nil
             },
             LogicTestCase(
                 "Same request_key rebinds the card already on screen",
