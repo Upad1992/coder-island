@@ -117,3 +117,41 @@ Claude 侧缺 (c) 是**实际缺口**而不是理论缺口：用户在终端答�
 - **按「同会话 + 同 tool_name」近似关联**：并行两个 Bash 时照样误撤，等于把 bug 降噪而不消除。
 - **改 wire protocol，去掉 helper 的 `shutdown(SHUT_WR)`，用真实 EOF 判死**：两端版本必须严格
   同步，错配的失败模式是静默的；既然 `LOCAL_PEERPID` 已经不需要协议配合，不值得付这个代价。
+
+## 修订 2026-12-04：终端里点「允许」不再滞留到 TTL
+
+上文「已知缺口」的第一条——**Claude Code 在终端里作答后卡片滞留到 TTL**——已修。另外两条
+（终端里点拒绝、Esc 中断）不变。
+
+### 新增的证据类型
+
+`PreToolUse` 与 `PermissionRequest` 描述的是**同一次工具调用**，前者带 `tool_use_id`，后者不带。
+在 `PermissionRequest` 没有 id 时，若同 session、同 `tool_name`、规范化 `tool_input` 完全相同且
+在 10 秒窗口内**唯一命中**一条 `PreToolUse` 记录，卡片继承该 id；随后 `PostToolUse` /
+`PostToolUseFailure` 走既有的精确匹配撤卡。
+
+这不算 ADR 上文否掉的「间接信号」：它匹配的是同一次调用的确切输入，不是「agent 有了新进展」
+的启发式；且它只决定 UI 卡片何时消失，不产生 allow/deny，最坏情况是退回 TTL 行为。
+
+### 实测依据（2026-12-04，Claude Code 2.1.332）
+
+- `PermissionRequest` 的 zod schema 仍只有 `tool_name / tool_input / permission_suggestions /
+  mcp_server`——没有 `tool_use_id`，上文的结论未过期。
+- 本机 `hook-payloads.log`：11/24 以来 Claude 的 33 条权限请求，33 条都能在 10 秒内找到同
+  session、同工具、同 `tool_input` 的 `PreToolUse`；候选数分布只有 0（早期未装 PreToolUse 的
+  旧会话）和 1，从未出现 ≥2。
+- 真会话实测：在 TUI 对话框里点 `Yes`，同一秒出现 `Retire reason=tool-completed age=0s`。
+
+### 实现规则
+
+- 继承条件：session + tool_name + `JSONSerialization(.sortedKeys)` 后的 `tool_input` 完全相等，
+  且年龄 ≤ 10 秒；**仅唯一命中**才继承，多个候选视为无证据（退回 TTL）。
+- 记录命中即消费；`PostToolUse` / `PostToolUseFailure` 到达时按 id 删除该记录；清扫器顺带清理过期项。
+- 覆盖范围：Claude 的权限卡与 AskUserQuestion 卡（后者在用户答完的瞬间就有 `PostToolUse`，
+  几乎即时消失）。
+
+### 仍然存在的缺口
+
+- 终端里点**拒绝**、按 **Esc**：没有任何事后事件。2.1.332 的 `PermissionDenied` hook 只在
+  auto mode 分类器拒绝时触发（二进制调用点确认），用户手动拒绝不走它。仍然只能等 TTL。
+- 卡片消失的时机是**那次工具执行完**（`PostToolUse`），不是点下允许的瞬间；长命令会相应延迟。

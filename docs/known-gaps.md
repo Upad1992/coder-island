@@ -5,9 +5,12 @@
 
 ## Claude Code
 
-- **卡片在三种情形下会滞留到 TTL**：终端里作答、终端里点拒绝、按 Esc 中断。
-  根因同一个——Claude 的 `PermissionRequest` 不带 `tool_use_id`，事后没有可信信号把「这次调用结束了」
-  关联回那张卡；引入间接信号（读转录、Stop 事件）正是 ADR 0006 否掉的方案。不修是**有意的**。
+- **卡片在两种情形下会滞留到 TTL**：终端里点拒绝、按 Esc 中断。终端里点**允许**已修
+  （2026-12-04）：`PermissionRequest` 仍不带 `tool_use_id`，但同一次调用的 `PreToolUse` 带着它，
+  按「同 session + 同 tool_name + 同 tool_input」唯一命中时继承，之后靠 `PostToolUse` 撤卡。
+  卡片消失的时机是**那次工具执行完**，不是点下允许的瞬间。拒绝/Esc 没有任何事后信号
+  （`PermissionDenied` hook 只在 auto mode 分类器拒绝时触发），只能等 TTL；
+  引入间接信号（读转录、Stop 事件）正是 ADR 0006 否掉的方案。不修是**有意的**。
 - **auto mode 那行没有真机验证过**：`setMode` 的 schema 是从 2.1.308 的二进制里读出来的
   （`updatedPermissions` 元素类型 + `mode`/`destination` 枚举），但「hook 回包里的 `setMode`
   真的会被应用」还没有一次实测。用户 2026-10-23 决定"后续遇到再测"，测法如下：
