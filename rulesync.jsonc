@@ -1,0 +1,46 @@
+{
+  "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
+  "targets": [
+    "claudecode",
+    "codebuddy"
+  ],
+  // 注意：codebuddy 只应收到 frontmatter 里声明 targets: [codebuddy] 的 skill。
+  // .rulesync/skills/.curated/ 下的 skill 未声明 targets（= ["*"]），直接跑不带
+  // --input-roots 的 `rulesync generate` 会把它们一并写进 .codebuddy/。
+  // 同步 git-commit-assistant 时：rsync 外源 → .rulesync/skills/，再
+  //   rulesync generate --targets codebuddy --features skills --input-roots .tmp-rs-input
+  // （.tmp-rs-input/skills/ 下只放该 skill）。
+  "features": [
+    "skills"
+  ],
+  "outputRoots": [
+    "."
+  ],
+  "delete": false,
+  "verbose": false,
+  "silent": false,
+  "global": false,
+  "simulateCommands": false,
+  "simulateSubagents": false,
+  "simulateSkills": false,
+  "gitignoreTargetsOnly": true,
+  "sources": [
+    {
+      "source": "file:///Users/hezi/Workspace/IndependentProject/Agent",
+      "skills": [
+        "grill-with-docs",
+        "domain-modeling"
+      ],
+      "transport": "git",
+      "path": "skills/mattpocock-skills/engineering"
+    },
+    {
+      "source": "file:///Users/hezi/Workspace/IndependentProject/Agent",
+      "skills": [
+        "grilling"
+      ],
+      "transport": "git",
+      "path": "skills/mattpocock-skills/productivity"
+    }
+  ]
+}

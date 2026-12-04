@@ -1,4 +1,29 @@
-# 交接说明（截至 2026-11-20 深夜；CodeArts 三批修复已合并进 stable 并打 tag `v0.14-codearts-answer`，本 worktree 可收尾）
+# 交接说明（2026-12-04 更新：见 §0；其余 CodeArts 段落截至 2026-11-20）
+
+## 0. 2026-12-04 · 分支 `fix/bug`：Claude 卡片在 TUI 作答后不再滞留到 TTL
+
+- 现象【用户报】：Claude 发权限通知后，在 TUI 里点「允许」，Island 的权限卡不消失。
+- 根因：`PermissionRequest` 不带 `tool_use_id`（2.1.332 的 zod schema 复核仍无），终端作答也不会
+  杀掉 hook 子进程 → 卡片只能等 TTL。用户当时 TTL = 300s，所以最长挂 5 分钟。ADR 0006 已记为缺口。
+- 修法：`PreToolUse` 与 `PermissionRequest` 是同一次调用、同秒到达且 `tool_input` 一致
+  （11/24 以来 33/33），无 id 时按「同 session + 同 tool_name + 规范化 tool_input」唯一命中继承；
+  之后 `PostToolUse` 走既有精确匹配撤卡。权限卡与 AskUserQuestion 卡都覆盖；多候选视为无证据，退回 TTL。
+- 仍未修：终端点拒绝、Esc 中断（无任何事后信号；`PermissionDenied` hook 只对 auto mode 分类器拒绝触发）。
+- 验收：ParserTests 93/93（+5 条 id 继承规则、+4 条 statusLine 链式规则）；真会话 08:03:43
+  TUI 点 Yes → 同秒 `Retire reason=tool-completed age=0s`。
+- 同时修掉 statusLine 链接断掉的 bug：`createHookScripts` 每次启动把包装脚本重写成「不转发」版本，
+  而 `registerInClaudeSettings` 看到 `settings.statusLine` 是我们自己的就跳过重建链，导致用户原有的
+  `~/.claude/statusline-command.sh`（上下文/token 用量）从某次重启后失效。现在每次启动都按
+  「现有命令 → 已保存链目标」重新决定并重写包装脚本（用户新改的 statusLine 优先）。
+  实测：示例 payload 经包装脚本输出用户格式化行，同时 `claude-rl.json` 照常写入。
+- 文档：`docs/adr/0006` 追加「修订 2026-12-04」；`docs/known-gaps.md` 首条改写。
+- 部署：`/Applications/Coder Island.app` 已替换为带这两个修复的 Debug 构建（`codesign -v` 通过，
+  可执行文件与 DerivedData 产物 md5 一致），常驻实例 pid 19837 正常监听 `hook.sock`。
+  备份：`/tmp/ci-app-backups/20261204-160818`（权限修复前）、`…/20261204-162054`（statusLine 修复前）。
+  跑测试实例会接管 `hook.sock`：先停常驻实例，跑完 `pkill` 测试实例 + `rm hook.sock` + `open`
+  重装版（本轮已照此执行）。
+
+# 以下为 CodeArts 交接（截至 2026-11-20 深夜；三批修复已合并进 stable 并打 tag `v0.14-codearts-answer`）
 
 新会话从这里开始读。长期规则在 `AGENTS.md`（自动注入）；需求 `SRS.md`，术语 `GLOSSARY.md`，
 卡片动作 `docs/card-actions.md`，决策 `docs/adr/`（CodeArts 卡量治理 = 0014，ZCode = 0015，

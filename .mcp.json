@@ -1,5 +1,12 @@
 {
   "mcpServers": {
+    "tavily-proxy": {
+      "type": "http",
+      "url": "https://tavily-proxy-cloudflare.tempo1929.workers.dev/mcp",
+      "headers": {
+        "x-api-key": "${TAVILY_PROXY_AUTH_KEY}"
+      }
+    },
     "codegraph": {
       "type": "stdio",
       "command": "codegraph",

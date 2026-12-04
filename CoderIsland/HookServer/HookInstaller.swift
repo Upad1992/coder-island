@@ -343,6 +343,30 @@ class HookInstaller {
         debugLog("[HookInstaller] Scripts installed at \(hookDir.path)")
     }
 
+    /// Which command our statusLine wrapper should forward to, if any.
+    ///
+    /// Claude Code has a single statusLine slot, so the app wraps whatever was
+    /// there and chains to it. The tricky case is a restart: `createHookScripts`
+    /// rewrites the wrapper without the chain and `settings.statusLine` now
+    /// names our own script, so the user's command has to be recovered from the
+    /// saved chain file. A user who edits `statusLine` while we are installed
+    /// wins over the saved file — their newest choice is what gets forwarded.
+    ///
+    /// Pure so the rule is testable — see ParserTests.
+    static func statusLineChainTarget(
+        existingCommand: String?,
+        savedChain: String?
+    ) -> String? {
+        let existing = existingCommand?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !existing.isEmpty && !existing.contains("coder-island") {
+            return existing
+        }
+        let saved = savedChain?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return saved.isEmpty ? nil : saved
+    }
+
     /// Rewrite the statusLine script to chain to an existing command
     /// so both apps receive the data.
     /// Also saves the original command so uninstall can restore it.
@@ -374,7 +398,7 @@ class HookInstaller {
             echo "$_rl" > "\(rlCache)"
         fi
         # Chain to original statusLine
-        echo "$input" | \(originalCmd)
+        printf '%s' "$input" | \(originalCmd)
         """
 
         let path = hookDir.appendingPathComponent(statusLineScript)
@@ -458,20 +482,28 @@ class HookInstaller {
 
         settings["hooks"] = hooks
 
-        // Register our statusLine wrapper. If another statusLine already
-        // exists, we save its command and chain to it
-        // from our script so both work.
+        // Register our statusLine wrapper. Claude Code has one slot, so the
+        // wrapper chains to whatever was there before — and re-establishes
+        // that chain on every launch, because `createHookScripts` just wrote
+        // the non-chaining variant over it. Without the re-chain the user's
+        // status line silently stopped working after the first restart.
         let statusLinePath = hookDir.appendingPathComponent(statusLineScript).path
         let existingStatusLine = settings["statusLine"] as? [String: Any]
         let existingCmd = existingStatusLine?["command"] as? String
-        if existingCmd != nil && existingCmd?.contains("coder-island") != true {
-            // Rewrite our script to chain to the original
-            rewriteStatusLineScript(chainTo: existingCmd!)
+        let chainFile = hookDir.appendingPathComponent("statusline-chain-to")
+        let savedChain = try? String(contentsOf: chainFile, encoding: .utf8)
+        if let target = HookInstaller.statusLineChainTarget(
+            existingCommand: existingCmd,
+            savedChain: savedChain
+        ) {
+            rewriteStatusLineScript(chainTo: target)
         }
-        settings["statusLine"] = [
-            "type": "command",
-            "command": statusLinePath
-        ]
+        // Keep any other keys the user had on the block (e.g. `padding`);
+        // only the command is ours to change.
+        var wrapper = existingStatusLine ?? [:]
+        wrapper["type"] = "command"
+        wrapper["command"] = statusLinePath
+        settings["statusLine"] = wrapper
 
         if let data = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]) {
             do {

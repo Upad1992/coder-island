@@ -13,6 +13,17 @@ class HookServer {
     private var socketServer: HookServerSocket?
     private var pendingRequests = [String: PendingRequest]()
 
+    /// Every `PreToolUse` call seen in the last
+    /// `preToolUseCorrelationWindow`, kept so a permission/ask card can adopt
+    /// the `tool_use_id` its platform failed to report.
+    ///
+    /// Claude Code's `PermissionRequest` carries no id (ADR 0006), but the
+    /// `PreToolUse` relay sees the same call a moment earlier with the id
+    /// attached and byte-identical `tool_input` (measured 2026-12-04: same
+    /// second, 33/33 requests paired). Entries are consumed when a card adopts
+    /// their id and dropped when the call finishes or the window passes.
+    private var recentPreToolUses: [RecentPreToolUse] = []
+
     /// Cards we can show but not answer — currently CodeBuddy questions, which
     /// never reach PermissionRequest. They hold no connection, so they are kept
     /// apart from `pendingRequests` and simply disappear when the question is
@@ -147,9 +158,10 @@ class HookServer {
         // The id of the tool call this request is about — the only key that
         // lets a later lifecycle event name *this* card instead of guessing
         // from the session. CodeBuddy sends both `tool_use_id` and `call_id`;
-        // Claude Code's PermissionRequest sends neither, so its cards stay
-        // nil here and can only be retired by TTL or a dead asker.
-        let toolUseId = HookServer.toolUseId(in: json)
+        // Claude Code's PermissionRequest sends neither, so its cards adopt
+        // the id from the `PreToolUse` relay for the same call (see
+        // `inheritToolUseId`) and otherwise stay nil until TTL.
+        let reportedToolUseId = HookServer.toolUseId(in: json)
 
         // Capability gate. When the platform's "notify" switch is off we answer
         // "no decision" straight away: the agent falls back to its own prompt
@@ -206,6 +218,17 @@ class HookServer {
                 ?? [:]
             let inputDesc = describeToolInput(tool: toolName, input: toolInput)
             let cwd = json["cwd"] as? String ?? ""
+
+            // Claude reports no `tool_use_id` on PermissionRequest (ADR 0006).
+            // The `PreToolUse` relay saw this exact call a moment ago with the
+            // id attached, so adopt it when the match is unique; otherwise the
+            // card keeps nil and ends by TTL, exactly as before.
+            let toolUseId = reportedToolUseId ?? inheritToolUseId(
+                sessionId: sessionId,
+                toolName: toolName,
+                toolInput: toolInput,
+                now: Date()
+            )
 
             // Parse permission_suggestions — the agent tells us exactly which
             // rule "allow and don't ask again" should persist. The two
@@ -397,6 +420,16 @@ class HookServer {
             let toolInput = json["tool_input"] as? [String: Any] ?? json
             let fields = HookServer.questionFields(from: toolInput)
 
+            // Same inheritance as the permission branch: an AskUserQuestion
+            // answered in the terminal completes its call right away, so the
+            // card can be retired on `PostToolUse` instead of waiting for TTL.
+            let toolUseId = reportedToolUseId ?? inheritToolUseId(
+                sessionId: sessionId,
+                toolName: "AskUserQuestion",
+                toolInput: toolInput,
+                now: Date()
+            )
+
             let request = AskRequest(
                 id: requestId,
                 sessionId: sessionId,
@@ -518,6 +551,25 @@ class HookServer {
                 toolName: toolName,
                 pid: hookPid
             )
+
+            // The id relay for platforms whose PermissionRequest reports no
+            // `tool_use_id` (Claude, ADR 0006). A PreToolUse is remembered for
+            // a few seconds so the card for the same call can adopt its id; any
+            // later event naming that call means it is over, so the record is
+            // dropped and can never be adopted by an unrelated card.
+            if let eventToolUseId = HookServer.toolUseId(in: json) {
+                if eventName == "PreToolUse" {
+                    rememberPreToolUse(
+                        sessionId: sessionId,
+                        toolName: toolName ?? "",
+                        toolInput: toolInput ?? [:],
+                        toolUseId: eventToolUseId,
+                        at: Date()
+                    )
+                } else {
+                    forgetPreToolUse(id: eventToolUseId)
+                }
+            }
 
             // ZCode has no pollable session store, so every event doubles as
             // a heartbeat. Registered before the lifecycle dispatch (both go
@@ -711,6 +763,55 @@ class HookServer {
         return eventId == pendingId
     }
 
+    /// How long a `PreToolUse` record stays available for a card to adopt.
+    /// Measured 2026-12-04: PreToolUse and PermissionRequest arrive in the same
+    /// second, so ten seconds is already generous — and keeping it short is
+    /// what stops a stale entry from an auto-allowed call being paired with a
+    /// card that has nothing to do with it.
+    static let preToolUseCorrelationWindow: TimeInterval = 10
+
+    /// Ceiling on the record table; only a burst of parallel calls can reach it.
+    static let maxRecentPreToolUses = 64
+
+    /// Deterministic JSON for exact input comparison. `JSONSerialization` does
+    /// not promise key order and the two hooks are decoded independently, so
+    /// unsorted serialization could produce different strings for one call.
+    static func canonicalToolInputKey(_ input: [String: Any]) -> String? {
+        guard JSONSerialization.isValidJSONObject(input),
+              let data = try? JSONSerialization.data(
+                  withJSONObject: input, options: [.sortedKeys]
+              ) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// The tool call a card with no reported id most plausibly belongs to.
+    ///
+    /// Only an exact match on session, tool name and canonicalized input
+    /// counts, and only when exactly one fresh candidate exists. Two candidates
+    /// mean the same call was made twice within the window and we cannot say
+    /// which one prompted; per ADR 0006 that is no evidence, so the card keeps
+    /// nil and ends by TTL rather than risk retiring the wrong one.
+    /// Pure so the rule is testable without a socket — see ParserTests.
+    static func inheritedToolUseId(
+        from candidates: [RecentPreToolUse],
+        sessionId: String,
+        toolName: String,
+        inputKey: String,
+        now: Date,
+        window: TimeInterval = preToolUseCorrelationWindow
+    ) -> String? {
+        guard !inputKey.isEmpty else { return nil }
+        let matches = candidates.filter {
+            $0.sessionId == sessionId
+                && $0.toolName == toolName
+                && $0.inputKey == inputKey
+                && now.timeIntervalSince($0.createdAt) >= 0
+                && now.timeIntervalSince($0.createdAt) <= window
+        }
+        guard matches.count == 1 else { return nil }
+        return matches[0].toolUseId
+    }
+
     /// The card a CodeArts retry belongs to, or nil when it is a new ask.
     ///
     /// The plugin re-sends an ask whose connection died before any reply
@@ -760,6 +861,71 @@ class HookServer {
             options: options,
             multiSelect: first["multiSelect"] as? Bool ?? false
         )
+    }
+
+    // MARK: - PreToolUse id relay
+    //
+    // Claude Code's PermissionRequest reports no `tool_use_id` (ADR 0006), so
+    // its cards used to end only by TTL. The same call is relayed as a
+    // `PreToolUse` a moment earlier *with* the id, which lets a card adopt it
+    // and be retired by the existing exact match once the call finishes.
+    // These helpers run on the hook queue, like every other table mutation.
+
+    private func rememberPreToolUse(
+        sessionId: String,
+        toolName: String,
+        toolInput: [String: Any],
+        toolUseId: String,
+        at now: Date
+    ) {
+        guard let key = HookServer.canonicalToolInputKey(toolInput) else { return }
+        prunePreToolUses(now: now)
+        recentPreToolUses.append(
+            RecentPreToolUse(
+                sessionId: sessionId,
+                toolName: toolName,
+                inputKey: key,
+                toolUseId: toolUseId,
+                createdAt: now
+            )
+        )
+        let overflow = recentPreToolUses.count - HookServer.maxRecentPreToolUses
+        if overflow > 0 {
+            recentPreToolUses.removeFirst(overflow)
+        }
+    }
+
+    /// A call named by a later event is over, so its record can never be the
+    /// one a new card should adopt.
+    private func forgetPreToolUse(id: String) {
+        recentPreToolUses.removeAll { $0.toolUseId == id }
+    }
+
+    private func prunePreToolUses(now: Date) {
+        recentPreToolUses.removeAll {
+            now.timeIntervalSince($0.createdAt) > HookServer.preToolUseCorrelationWindow
+        }
+    }
+
+    /// The id a card should carry when its platform reported none. Consumes
+    /// the record: one `PreToolUse` belongs to exactly one card.
+    private func inheritToolUseId(
+        sessionId: String,
+        toolName: String,
+        toolInput: [String: Any],
+        now: Date
+    ) -> String? {
+        guard let key = HookServer.canonicalToolInputKey(toolInput) else { return nil }
+        prunePreToolUses(now: now)
+        guard let id = HookServer.inheritedToolUseId(
+            from: recentPreToolUses,
+            sessionId: sessionId,
+            toolName: toolName,
+            inputKey: key,
+            now: now
+        ) else { return nil }
+        forgetPreToolUse(id: id)
+        return id
     }
 
     /// End a pending request without producing a decision for the agent.
@@ -1204,6 +1370,7 @@ class HookServer {
         // launchd reason at all; a gap between sweep-begin and sweep-end is
         // the only evidence such an exit can produce.
         islandTrace("sweep-begin", "pending=\(pendingRequests.count) notices=\(noticeCards.count)")
+        prunePreToolUses(now: Date())
 
         // A dead peer means nobody can answer *through us*. For a permission
         // request that is decisive — our socket is the only channel. For a
@@ -1432,6 +1599,17 @@ class HookServer {
 
 // MARK: - Data models
 
+/// A relayed `PreToolUse` call, kept only long enough for the permission or
+/// ask request for the same call to adopt its `tool_use_id`.
+struct RecentPreToolUse {
+    let sessionId: String
+    let toolName: String
+    /// Canonical JSON of `tool_input` — see `canonicalToolInputKey`.
+    let inputKey: String
+    let toolUseId: String
+    let createdAt: Date
+}
+
 struct PermissionRequest: Identifiable {
     let id: String
     let sessionId: String
@@ -1576,9 +1754,10 @@ private struct PendingRequest {
     let sessionId: String
     /// Which CLI sent this request — decides how a denial reason is worded.
     let origin: PermissionOrigin
-    /// The tool call this request is about, when the platform reports one.
-    /// Used to retire the card the moment that exact call finishes; nil cards
-    /// can only end by TTL or by the asker disappearing.
+    /// The tool call this request is about. Used to retire the card the moment
+    /// that exact call finishes. Platforms that report no id (Claude Code)
+    /// adopt one from the `PreToolUse` relay; only a card with neither ends by
+    /// TTL or by the asker disappearing.
     let toolUseId: String?
     /// The process waiting for our reply. "Still alive" is what makes the
     /// request answerable at all. Mutable for the same reason as `reply`: a

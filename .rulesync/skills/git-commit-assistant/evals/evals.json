@@ -1,0 +1,120 @@
+{
+  "skill_name": "git-commit-assistant",
+  "evals": [
+    {
+      "id": 1,
+      "name": "simple-bugfix",
+      "prompt": "开始提交。我刚修复了登录接口的一个token过期校验bug，改了auth.service.ts里的一个函数。现在想提交。",
+      "expected_output": "Should guide through all 6 steps, generate a commit message with type 'fix' and scope 'auth', with a clear subject about token expiration validation, and 0-2 bullets since it's a simple fix.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "commit_type_is_fix",
+          "description": "Commit message starts with 'fix' type"
+        },
+        {
+          "name": "scope_is_auth",
+          "description": "Commit message includes '(auth)' scope"
+        },
+        {
+          "name": "subject_mentions_token_or_expiration",
+          "description": "Subject line mentions 'token' or 'expiration' or 'validation'"
+        },
+        {
+          "name": "subject_under_72_chars",
+          "description": "Subject line (first line) is 72 characters or less"
+        },
+        {
+          "name": "bullet_count_appropriate",
+          "description": "Has 0-2 bullet points (simple fix doesn't need many bullets)"
+        },
+        {
+          "name": "message_in_english",
+          "description": "Commit message is in English"
+        },
+        {
+          "name": "conventional_commits_format",
+          "description": "Follows format: type(scope): subject"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "multi-file-feature",
+      "prompt": "使用提交助手。我新增了一个用户注册时的邮箱验证功能，涉及修改了AuthService、UserController、email模板文件、还有配置文件，一共5个文件。",
+      "expected_output": "Should guide through all 6 steps, generate a commit message with type 'feat' and scope 'auth' or 'user', with a descriptive subject about email verification, and 3-4 bullets organized by functional impact (not by files).",
+      "files": [],
+      "assertions": [
+        {
+          "name": "commit_type_is_feat",
+          "description": "Commit message starts with 'feat' type"
+        },
+        {
+          "name": "scope_is_auth_or_user",
+          "description": "Commit message includes '(auth)' or '(user)' scope"
+        },
+        {
+          "name": "subject_mentions_email_or_verification",
+          "description": "Subject mentions 'email' or 'verification' or 'verify'"
+        },
+        {
+          "name": "subject_under_72_chars",
+          "description": "Subject line is 72 characters or less"
+        },
+        {
+          "name": "has_multiple_bullets",
+          "description": "Has 2-5 bullet points for this complex feature"
+        },
+        {
+          "name": "bullets_organized_by_function",
+          "description": "Bullets describe functional changes, not just file modifications"
+        },
+        {
+          "name": "message_in_english",
+          "description": "Commit message is in English"
+        },
+        {
+          "name": "conventional_commits_format",
+          "description": "Follows format: type(scope): subject"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "scope-ambiguity-handling",
+      "prompt": "git commit。我重构了代码，把支付模块和订单模块的一些公共验证逻辑抽取到了utils里，同时还更新了两个模块的API。不太确定scope应该写什么。",
+      "expected_output": "Should guide through steps and when generating commit message, detect scope ambiguity (payment vs order vs utils), list 2-3 candidate scopes with explanations, and ask user to select one. Type should be 'refactor'.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "commit_type_is_refactor",
+          "description": "Commit message starts with 'refactor' type"
+        },
+        {
+          "name": "has_valid_scope",
+          "description": "Has a scope (utils, payment, order, or modules)"
+        },
+        {
+          "name": "subject_mentions_validation_or_extract",
+          "description": "Subject mentions 'validation' or 'extract' or 'refactor'"
+        },
+        {
+          "name": "subject_under_72_chars",
+          "description": "Subject line is 72 characters or less"
+        },
+        {
+          "name": "has_multiple_bullets",
+          "description": "Has 2-5 bullet points describing the refactoring impact"
+        },
+        {
+          "name": "message_in_english",
+          "description": "Commit message is in English"
+        },
+        {
+          "name": "conventional_commits_format",
+          "description": "Follows format: type(scope): subject"
+        }
+      ]
+    }
+  ]
+}
