@@ -132,7 +132,12 @@ class NotchWindow: NSPanel {
         return (true, width, height)
     }
 
-    static func preferredScreen() -> NSScreen {
+    /// nil while the display list is momentarily empty: a screen-change
+    /// notification can fire after the last display is gone and before the
+    /// replacement is registered. Callers must skip the move rather than
+    /// trapping on `screens[0]` — that trap turned a hot-plug/wake into a
+    /// silent crash.
+    static func preferredScreen() -> NSScreen? {
         let stored = UserDefaults.standard.integer(forKey: preferredDisplayKey)
         if stored != 0 {
             for screen in NSScreen.screens {
@@ -149,7 +154,7 @@ class NotchWindow: NSPanel {
         if let builtIn = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
             return builtIn
         }
-        return NSScreen.screens.first ?? NSScreen.main ?? NSScreen.screens[0]
+        return NSScreen.screens.first ?? NSScreen.main
     }
 
     /// Returns (id, label) tuples for every connected display, with
@@ -171,7 +176,9 @@ class NotchWindow: NSPanel {
     /// pendingPermissions, pendingAsks, isExpanded etc. intact across
     /// the move.
     func moveToCurrentlyPreferredScreen() {
-        let screen = NotchWindow.preferredScreen()
+        // A display change can leave the screen list empty for a moment.
+        // Keep the window where it is; the next notification retries.
+        guard let screen = NotchWindow.preferredScreen() else { return }
         // Skip the screen-move frame work if we're already there, but
         // still rerun the geometry step — the simulated-notch dropdown
         // triggers this code path without actually changing screens,
@@ -243,8 +250,12 @@ class NotchWindow: NSPanel {
         self.viewModel.agentManager = agentManager
 
         let screen = NotchWindow.preferredScreen()
-        let screenFrame = screen.frame
-        let resolved = NotchWindow.resolveNotchGeometry(screen: screen)
+        // No display yet (rare, transient during hot-plug): create the window
+        // off-screen and let the screen-change observer place it once one
+        // exists. Trapping here would turn a display change into a crash.
+        let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1, height: 1)
+        let resolved = screen.map { NotchWindow.resolveNotchGeometry(screen: $0) }
+            ?? (hasNotch: false, width: 0, height: 0)
         let hasNotch = resolved.hasNotch
         let notchWidth = resolved.width
         let notchHeight = resolved.height
@@ -259,7 +270,8 @@ class NotchWindow: NSPanel {
 compactBarWidth = max(239, notchWidth + 80)
         }
 
-        let menuBarHeight = screenFrame.maxY - screen.visibleFrame.maxY
+        let visibleFrame = screen?.visibleFrame ?? screenFrame
+        let menuBarHeight = screenFrame.maxY - visibleFrame.maxY
         let barHeight = hasNotch ? max(notchHeight, menuBarHeight) : menuBarHeight
 
         // Fixed-size window: always at max expanded size. All expand/collapse
