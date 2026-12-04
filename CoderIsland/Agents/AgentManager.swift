@@ -16,6 +16,19 @@ class AgentManager: ObservableObject {
     private var currentScanInterval: TimeInterval = 3.0
     private var knownSessionIds: Set<String> = []
 
+    /// Every scan runs on this serial queue. Scan bodies keep mutable caches
+    /// (WorkBuddy/DuMate database URLs, stamps and last results) that they
+    /// mutate without locks; two overlapping scans could release a cached
+    /// `URL` while the other thread was reading it. That over-release killed
+    /// the app in `duMateDatabaseURL()` / `scanDuMateSessions()` (crash
+    /// reports 2026-12-02 and 2026-12-04).
+    private let scanQueue = DispatchQueue(label: "com.coderisland.agentScan", qos: .utility)
+    /// Coalesces scan requests. The timer and five hook paths all ask for
+    /// scans; without this gate a scan slower than the interval would let
+    /// requests pile up behind it.
+    private let scanGate = NSLock()
+    private var scanScheduled = false
+
     /// Conversation id → the agent process that reported it through a hook,
     /// and when. The only trustworthy answer to "which conversation is this
     /// process in" — the session file keeps the id from process start and
@@ -23,6 +36,11 @@ class AgentManager: ObservableObject {
     /// restart, before any hook has arrived.
     private var conversationOwners: [String: ConversationOwner] =
         AgentManager.loadConversationOwners()
+    /// Guards `conversationOwners`: hook ingestion writes it on the main
+    /// queue, the scan reads it on its background queue. Unsynced access to a
+    /// refcounted dictionary is the same ARC race class that killed the DuMate
+    /// scan (crash reports 2026-12-02/04).
+    private let conversationOwnersLock = NSLock()
     private let monitorStartedAt = Date()
     private let claudeDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
     private let codexDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
@@ -103,7 +121,29 @@ class AgentManager: ObservableObject {
     func startMonitoring() {
         scanForSessions()
         rescheduleScanTimer(interval: 3.0)
+        #if DEBUG
+        startScanStressIfRequested()
+        #endif
     }
+
+    #if DEBUG
+    /// Thread-Sanitizer reproducer for the scan-cache race that killed the app
+    /// on 2026-12-02 and 2026-12-04 (over-released `URL` in
+    /// `duMateDatabaseURL()`). With `CODER_ISLAND_STRESS_SCAN=1`, many scan
+    /// requests are fired from concurrent threads so overlapping scans are
+    /// guaranteed instead of waiting hours for a natural overlap. Debug-only.
+    private func startScanStressIfRequested() {
+        guard ProcessInfo.processInfo.environment["CODER_ISLAND_STRESS_SCAN"] == "1" else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            for _ in 0..<25 {
+                for _ in 0..<8 {
+                    self?.scanForSessions()
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+    }
+    #endif
 
     func stopMonitoring() {
         scanTimer?.invalidate()
@@ -320,8 +360,21 @@ class AgentManager: ObservableObject {
     }
 
     private func scanForSessions() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        scanGate.lock()
+        if scanScheduled {
+            scanGate.unlock()
+            return
+        }
+        scanScheduled = true
+        scanGate.unlock()
+
+        scanQueue.async { [weak self] in
             guard let self = self else { return }
+            defer {
+                self.scanGate.lock()
+                self.scanScheduled = false
+                self.scanGate.unlock()
+            }
 
             var activeSessions: [AgentSession] = []
             var activeIds: Set<String> = []
@@ -762,7 +815,7 @@ class AgentManager: ObservableObject {
                 // process start.
                 let activeId = AgentManager.conversationForPid(
                     Int32(pid),
-                    owners: conversationOwners
+                    owners: conversationOwnersSnapshot()
                 ) ?? sessionId
                 let state = readSessionState(sessionId: activeId)
                 let terminal = detectTerminalForProcess(pid: Int32(pid))
@@ -1465,6 +1518,9 @@ class AgentManager: ObservableObject {
     private var workBuddyDBStamp: String?
     /// callId → question text. Keeps the transcript out of the 1 s loop.
     private var workBuddyQuestionCache: [String: String?] = [:]
+    /// Bounds `workBuddyQuestionCache`: a callId is never reused, so without a
+    /// cap the dictionary grows for the life of the process.
+    private static let workBuddyQuestionCacheLimit = 512
 
     /// WorkBuddy is a GUI over the CodeBuddy CLI. Its question tool dispatches
     /// no hook at all (`PreToolUse` and `PermissionRequest` were both measured
@@ -1589,6 +1645,11 @@ class AgentManager: ObservableObject {
         guard let callId = workBuddyPendingCallId(sessionId: sessionId) else { return nil }
         if let cached = workBuddyQuestionCache[callId] { return cached }
         let text = workBuddyQuestionText(sessionId: sessionId, callId: callId)
+        if workBuddyQuestionCache.count >= AgentManager.workBuddyQuestionCacheLimit {
+            // Re-reading the few live transcripts is cheaper than letting this
+            // cache grow for days.
+            workBuddyQuestionCache.removeAll(keepingCapacity: true)
+        }
         workBuddyQuestionCache[callId] = text
         return text
     }
@@ -2186,6 +2247,9 @@ class AgentManager: ObservableObject {
     /// Hook events arrive on the main queue (socket callback), the scan reads
     /// on a utility queue — same shape as the CodeArts registry.
     private var qoderSessions: [String: QoderSessionReport] = [:]
+    /// Guards `qoderSessions`: written from the main queue by Qoder hook
+    /// events, read and pruned from the scan queue.
+    private let qoderRegistryQueue = DispatchQueue(label: "com.coderisland.qoderRegistry")
 
     /// Recorded for every Qoder hook event. Runs on the main queue. The Stop
     /// sound plays here, not in the scan: the registry markers carry the
@@ -2201,57 +2265,63 @@ class AgentManager: ObservableObject {
     ) {
         guard !sessionId.isEmpty, sessionId != "unknown" else { return }
 
-        var report = qoderSessions[sessionId] ?? QoderSessionReport(
-            cwd: cwd, status: .idle, subtitle: nil, completionMarker: nil, lastActivityAt: Date()
-        )
-        // The first event for a session may not carry a useful cwd; fill it in
-        // whenever one arrives, but never overwrite an existing value — cwd is
-        // stable for the life of the session.
-        if report.cwd == nil || report.cwd?.isEmpty == true, let cwd, !cwd.isEmpty {
-            report.cwd = cwd
-        }
-        report.lastActivityAt = Date()
+        var isNew = false
+        var shouldPlayCompletion = false
+        qoderRegistryQueue.sync {
+            var report = qoderSessions[sessionId] ?? QoderSessionReport(
+                cwd: cwd, status: .idle, subtitle: nil, completionMarker: nil, lastActivityAt: Date()
+            )
+            // The first event for a session may not carry a useful cwd; fill it in
+            // whenever one arrives, but never overwrite an existing value — cwd is
+            // stable for the life of the session.
+            if report.cwd == nil || report.cwd?.isEmpty == true, let cwd, !cwd.isEmpty {
+                report.cwd = cwd
+            }
+            report.lastActivityAt = Date()
 
-        switch eventName {
-        case "UserPromptSubmit":
-            report.status = .running
-            report.subtitle = "Thinking..."
-            report.completionMarker = nil
-        case "PreToolUse":
-            if let toolName, !toolName.isEmpty {
+            switch eventName {
+            case "UserPromptSubmit":
                 report.status = .running
-                report.subtitle = describeToolUsage(tool: toolName, input: toolInput)
+                report.subtitle = "Thinking..."
+                report.completionMarker = nil
+            case "PreToolUse":
+                if let toolName, !toolName.isEmpty {
+                    report.status = .running
+                    report.subtitle = describeToolUsage(tool: toolName, input: toolInput)
+                }
+            case "PostToolUse":
+                report.status = .running
+            case "PostToolUseFailure":
+                report.status = .running
+                report.subtitle = toolName.map { "Error: \($0)" } ?? "Tool error"
+            case "Stop":
+                let wasActive = report.status.isActive
+                report.status = .justFinished
+                report.completionMarker = "hook-stop:\(sessionId):\(Date().timeIntervalSince1970)"
+                shouldPlayCompletion = wasActive
+            case "StopFailure":
+                report.status = .error
+                if let msg = errorMessage, !msg.isEmpty {
+                    report.subtitle = "Stop failed: \(msg)"
+                } else {
+                    report.subtitle = "Stop failed"
+                }
+            default:
+                // Unknown event names (Qoder adds them between releases) still
+                // refresh the activity timestamp above, which keeps a live row
+                // from ageing out mid-use.
+                break
             }
-        case "PostToolUse":
-            report.status = .running
-        case "PostToolUseFailure":
-            report.status = .running
-            report.subtitle = toolName.map { "Error: \($0)" } ?? "Tool error"
-        case "Stop":
-            let wasActive = report.status.isActive
-            report.status = .justFinished
-            report.completionMarker = "hook-stop:\(sessionId):\(Date().timeIntervalSince1970)"
-            if wasActive {
-                SoundManager.shared.playTaskComplete()
-            }
-        case "StopFailure":
-            report.status = .error
-            if let msg = errorMessage, !msg.isEmpty {
-                report.subtitle = "Stop failed: \(msg)"
-            } else {
-                report.subtitle = "Stop failed"
-            }
-        default:
-            // Unknown event names (Qoder adds them between releases) still
-            // refresh the activity timestamp above, which keeps a live row
-            // from ageing out mid-use.
-            break
+
+            isNew = qoderSessions[sessionId] == nil
+            qoderSessions[sessionId] = report
         }
 
-        let isNew = qoderSessions[sessionId] == nil
-        qoderSessions[sessionId] = report
         if isNew {
             debugLog("[Qoder] session appeared id=\(sessionId.prefix(8)) cwd=\(cwd ?? "nil")")
+        }
+        if shouldPlayCompletion {
+            SoundManager.shared.playTaskComplete()
         }
         // The scan runs on its own timer; nudge it so the row shows up now
         // instead of up to three seconds later.
@@ -2273,16 +2343,23 @@ class AgentManager: ObservableObject {
         let liveWindow: TimeInterval = 1800
 
         var result: [AgentSession] = []
-        // Snapshot first: pruning inside a live dictionary iteration would
-        // crash. The copy is cheap — COW, and most scans prune nothing.
-        let entries = qoderSessions
+        // Snapshot and prune in one critical section: Qoder hook events write
+        // this registry from the main queue while the scan reads it here.
+        // Pruning during a live iteration is avoided by building a snapshot;
+        // the copy is cheap — COW, and most scans prune nothing.
+        let entries: [(String, QoderSessionReport)] = qoderRegistryQueue.sync {
+            var snapshot: [(String, QoderSessionReport)] = []
+            for (sessionId, report) in qoderSessions {
+                if now.timeIntervalSince(report.lastActivityAt) >= liveWindow {
+                    qoderSessions.removeValue(forKey: sessionId)
+                } else {
+                    snapshot.append((sessionId, report))
+                }
+            }
+            return snapshot
+        }
         for (sessionId, report) in entries {
             let idle = now.timeIntervalSince(report.lastActivityAt)
-            // Prune entries nobody has touched for a full live window.
-            if idle >= liveWindow {
-                qoderSessions.removeValue(forKey: sessionId)
-                continue
-            }
 
             let status: AgentStatus
             switch report.status {
@@ -2979,14 +3056,28 @@ class AgentManager: ObservableObject {
     /// grow forever; starting over only costs one round of the old guessing.
     private static let conversationOwnersLimit = 2000
 
+    private func conversationOwnersSnapshot() -> [String: ConversationOwner] {
+        conversationOwnersLock.lock()
+        defer { conversationOwnersLock.unlock() }
+        return conversationOwners
+    }
+
     private func recordConversationOwner(conversationId: String, pid: Int32) {
         let now = Date().timeIntervalSince1970
-        if conversationOwners[conversationId]?.pid == pid { return }
-        conversationOwners[conversationId] = ConversationOwner(pid: pid, lastSeen: now)
-        if conversationOwners.count > AgentManager.conversationOwnersLimit {
-            conversationOwners = conversationOwners.filter { $0.key == conversationId }
+        var snapshot: [String: ConversationOwner]?
+        conversationOwnersLock.lock()
+        if conversationOwners[conversationId]?.pid != pid {
+            conversationOwners[conversationId] = ConversationOwner(pid: pid, lastSeen: now)
+            if conversationOwners.count > AgentManager.conversationOwnersLimit {
+                conversationOwners = conversationOwners.filter { $0.key == conversationId }
+            }
+            snapshot = conversationOwners
         }
-        guard let data = try? JSONEncoder().encode(conversationOwners) else { return }
+        conversationOwnersLock.unlock()
+        // Encode and write outside the lock: the disk write must not block
+        // scan reads.
+        guard let snapshot,
+              let data = try? JSONEncoder().encode(snapshot) else { return }
         let url = AgentManager.conversationOwnersURL
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true

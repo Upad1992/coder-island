@@ -84,3 +84,18 @@
 
 - **同一会话并发两条请求时只有一条进标签栏**：`SessionCard` 取数组 `.first`。CodeBuddy 上因串行
   可能永远触发不了；Claude 是否并行仍未验，别按「已确认」对待。
+
+## 稳定性 / 并发（2026-12-04）
+
+- **每 tick 为每个会话 spawn `ps`**：`detectTerminalForProcess` 没有缓存，活跃会话多时会持续创建子进程
+  （审计标记为进程风暴，2026-12-04）。不是崩溃路径，也没有实测到可感知的卡顿，先不动。
+- **PixelCharEngine 的 `asyncAfter` 链不会在行消失时失效**：可能留下每 0.22s 一次的唤醒，量小；
+  修它需要动 SwiftUI 行生命周期，暂不处理。
+- **CodeBuddy 生命周期 hook 走通用 `event` 脚本**：`isCodeBuddyEvent` 只用于
+  `PreToolUse + AskUserQuestion` 分支，而 `PreToolUse` 已经注册为 `event-cb`，其余事件走通用
+  `applyHookEvent`，所以没有行为影响；只影响看线材时的直观性，不改。
+- **SIGPIPE / 5s hook 超时的残余**：`SO_NOSIGPIPE` + 进程级一次性 handler 已兜底；CodeBuddy 的 5s
+  超时与 `main.sync` 只在主线程卡死超过 5s 时产生「写向已断开 peer」，会转成 EPIPE，不会杀进程。
+  没有为它引入异步协议。
+- **`~/.codebuddy/sessions/<pid>.json` 的过期文件不删除**：扫描会跳过死进程，只让目录随时间变大、
+  每 tick 多几次 `stat`；不影响正确性。

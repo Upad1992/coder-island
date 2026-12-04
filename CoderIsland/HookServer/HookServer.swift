@@ -1552,18 +1552,7 @@ class HookServer {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/CoderIsland", isDirectory: true)
             .appendingPathComponent("hook-ingress.log")
-        let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        guard let data = "\(line)\n".data(using: .utf8),
-              let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { try? handle.close() }
-        do {
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-        } catch {}
+        appendToLog("\(line)\n", at: url)
     }
 
     /// Append raw hook payloads to ~/Library/Logs/CoderIsland/hook-payloads.log for inspection.
@@ -1571,20 +1560,8 @@ class HookServer {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/CoderIsland", isDirectory: true)
             .appendingPathComponent("hook-payloads.log")
-        let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
         let ts = AgentManager.iso8601TraceFormatter.string(from: Date())
-        let line = "\(ts) \(path)\n\(body)\n---\n"
-        guard let data = line.data(using: .utf8),
-              let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { try? handle.close() }
-        do {
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-        } catch {}
+        appendToLog("\(ts) \(path)\n\(body)\n---\n", at: url)
     }
 
     private func shortPath(_ path: String?) -> String {
