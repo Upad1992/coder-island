@@ -1,0 +1,37 @@
+{
+  "lockfileVersion": 1,
+  "sources": {
+    "file:///users/hezi/workspace/independentproject/agent#path=skills/mattpocock-skills/engineering": {
+      "requestedRef": "main",
+      "resolvedRef": "30a38febcd88fa6937151183c8d4004cac8e0179",
+      "resolvedAt": "2026-12-04T07:43:00.488Z",
+      "skills": {
+        "domain-modeling": {
+          "integrity": "sha256-a94465b3818001677bed9e51205fcbea48b35b1938215ab2f42459029e805f51"
+        },
+        "grill-with-docs": {
+          "integrity": "sha256-6b1292031c4f38a11309b9dad9be1141c1921c6edf86d1ae6da8b048fa71a349"
+        }
+      },
+      "skillSelection": [
+        "domain-modeling",
+        "grill-with-docs"
+      ],
+      "skillsPath": "skills/mattpocock-skills/engineering"
+    },
+    "file:///users/hezi/workspace/independentproject/agent#path=skills/mattpocock-skills/productivity": {
+      "requestedRef": "main",
+      "resolvedRef": "30a38febcd88fa6937151183c8d4004cac8e0179",
+      "resolvedAt": "2026-12-04T07:43:00.803Z",
+      "skills": {
+        "grilling": {
+          "integrity": "sha256-f51b8d5b32e80943ca65882933d5adf8bc85135ed4b3ff76d33a8d8d9f331b87"
+        }
+      },
+      "skillSelection": [
+        "grilling"
+      ],
+      "skillsPath": "skills/mattpocock-skills/productivity"
+    }
+  }
+}
