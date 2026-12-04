@@ -28,12 +28,30 @@ private let lifecycleTraceQueue = DispatchQueue(label: "com.coderisland.lifecycl
 /// helper blocks on our reply — a slow accept is a stalled agent. `O_APPEND`
 /// makes each write atomic, so no seek and no handle churn.
 private var lifecycleTraceFD: Int32 = -1
+private var lifecycleWritesSinceRotateCheck = 0
 
 func islandTrace(_ event: String, _ detail: String = "") {
     let stamp = AgentManager.iso8601TraceFormatter.string(from: Date())
     let line = detail.isEmpty ? "\(stamp) \(event)\n" : "\(stamp) \(event) \(detail)\n"
     guard let data = line.data(using: .utf8) else { return }
     lifecycleTraceQueue.sync {
+        // Rotate by size; a stat every 256 lines is cheap and keeps a
+        // long-running menu-bar app from filling the disk (52.7 MB observed).
+        if lifecycleTraceFD >= 0 {
+            lifecycleWritesSinceRotateCheck += 1
+            if lifecycleWritesSinceRotateCheck >= 256 {
+                lifecycleWritesSinceRotateCheck = 0
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: lifecycleLogURL.path),
+                   let size = attrs[.size] as? NSNumber,
+                   size.intValue > 5_000_000 {
+                    _ = close(lifecycleTraceFD)
+                    lifecycleTraceFD = -1
+                    let rotated = lifecycleLogURL.appendingPathExtension("1")
+                    try? FileManager.default.removeItem(at: rotated)
+                    try? FileManager.default.moveItem(at: lifecycleLogURL, to: rotated)
+                }
+            }
+        }
         if lifecycleTraceFD < 0 {
             _ = try? FileManager.default.createDirectory(
                 at: lifecycleLogURL.deletingLastPathComponent(),
@@ -75,6 +93,93 @@ private func handleSIGPIPE(_ signalNumber: Int32) {
         backtrace_symbols_fd(frames, depth, sigpipeTraceFD)
     }
     signal(SIGPIPE, SIG_IGN)
+}
+
+// MARK: - Crash evidence
+
+/// Pre-opened descriptor and per-process header for the fatal-signal handler.
+/// A signal handler may not allocate, take a lock, or format a date, so both
+/// are prepared at install time. macOS still writes its own `.ips` report; this
+/// file exists so a crash on a background thread also leaves a readable stack
+/// in the app's log directory.
+private var crashTraceFD: Int32 = -1
+private var crashTraceFrames: UnsafeMutablePointer<UnsafeMutableRawPointer?>?
+private var crashTraceHeader: [UInt8] = []
+
+private func crashLogURL() -> URL {
+    lifecycleLogURL.deletingLastPathComponent().appendingPathComponent("crash.log")
+}
+
+/// Appends `text` to `url`, rotating to `<name>.1` once the file exceeds
+/// `maxBytes`. The lifecycle/hook/payload logs grew unbounded before
+/// (lifecycle.log hit 52.7 MB by 2026-12-04).
+func appendToLog(_ text: String, at url: URL, maxBytes: Int = 5_000_000) {
+    let fm = FileManager.default
+    try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let attrs = try? fm.attributesOfItem(atPath: url.path),
+       let size = attrs[.size] as? NSNumber,
+       size.intValue > maxBytes {
+        let rotated = url.appendingPathExtension("1")
+        try? fm.removeItem(at: rotated)
+        try? fm.moveItem(at: url, to: rotated)
+    }
+    if !fm.fileExists(atPath: url.path) {
+        fm.createFile(atPath: url.path, contents: nil)
+    }
+    guard let data = text.data(using: .utf8),
+          let handle = try? FileHandle(forWritingTo: url) else { return }
+    defer { try? handle.close() }
+    do {
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    } catch {}
+}
+
+private func handleUncaughtException(_ exception: NSException) {
+    let text = "uncaught-exception \(exception.name.rawValue): \(exception.reason ?? "-")\n"
+        + exception.callStackSymbols.joined(separator: "\n") + "\n"
+    appendToLog(text, at: crashLogURL())
+}
+
+/// Writes the current thread's backtrace, then restores the default
+/// disposition and re-raises so macOS still emits its `.ips` report.
+private func handleFatalSignal(_ signalNumber: Int32) {
+    if crashTraceFD >= 0 {
+        crashTraceHeader.withUnsafeBytes { raw in
+            if let base = raw.baseAddress {
+                _ = write(crashTraceFD, base, raw.count)
+            }
+        }
+        if let frames = crashTraceFrames {
+            let depth = backtrace(frames, 32)
+            backtrace_symbols_fd(frames, depth, crashTraceFD)
+        }
+        _ = fsync(crashTraceFD)
+    }
+    signal(signalNumber, SIG_DFL)
+    raise(signalNumber)
+}
+
+private func installCrashGuards() {
+    let url = crashLogURL()
+    try? FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    // Bound the evidence file; keep one previous generation.
+    if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+       let size = attrs[.size] as? NSNumber,
+       size.intValue > 1_000_000 {
+        let rotated = url.appendingPathExtension("1")
+        try? FileManager.default.removeItem(at: rotated)
+        try? FileManager.default.moveItem(at: url, to: rotated)
+    }
+    crashTraceHeader = Array("crash pid=\(getpid())\n".utf8)
+    crashTraceFD = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+    crashTraceFrames = .allocate(capacity: 32)
+    NSSetUncaughtExceptionHandler(handleUncaughtException)
+    for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP] {
+        _ = signal(sig, handleFatalSignal)
+    }
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -151,6 +256,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         sigpipeTraceFD = open(lifecycleLogURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
         sigpipeFrames = .allocate(capacity: 32)
         _ = signal(SIGPIPE, handleSIGPIPE)
+
+        installCrashGuards()
 
         // Returns Void, so the trace line is the only record that it ran.
         ProcessInfo.processInfo.disableAutomaticTermination("notch notification server")
