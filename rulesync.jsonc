@@ -2,7 +2,8 @@
   "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
   "targets": [
     "claudecode",
-    "codebuddy"
+    "codebuddy",
+    "trae"
   ],
   // 注意：codebuddy 只应收到 frontmatter 里声明 targets: [codebuddy] 的 skill。
   // .rulesync/skills/.curated/ 下的 skill 未声明 targets（= ["*"]），直接跑不带

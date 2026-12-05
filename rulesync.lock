@@ -3,14 +3,14 @@
   "sources": {
     "file:///users/hezi/workspace/independentproject/agent#path=skills/mattpocock-skills/engineering": {
       "requestedRef": "main",
-      "resolvedRef": "30a38febcd88fa6937151183c8d4004cac8e0179",
-      "resolvedAt": "2026-12-04T07:43:00.488Z",
+      "resolvedRef": "db536bde520be6d89becff2ac203f74000edb127",
+      "resolvedAt": "2026-12-05T20:09:29.887Z",
       "skills": {
         "domain-modeling": {
-          "integrity": "sha256-a94465b3818001677bed9e51205fcbea48b35b1938215ab2f42459029e805f51"
+          "integrity": "sha256-09113de9271454d15bbbed770aa41965f041e1aba86d3a39885f2732298fb4ce"
         },
         "grill-with-docs": {
-          "integrity": "sha256-6b1292031c4f38a11309b9dad9be1141c1921c6edf86d1ae6da8b048fa71a349"
+          "integrity": "sha256-1effb485359a025371542fe01b9794aab68770cd1ae3e1fc54275ac093d4fcb6"
         }
       },
       "skillSelection": [
@@ -21,11 +21,11 @@
     },
     "file:///users/hezi/workspace/independentproject/agent#path=skills/mattpocock-skills/productivity": {
       "requestedRef": "main",
-      "resolvedRef": "30a38febcd88fa6937151183c8d4004cac8e0179",
-      "resolvedAt": "2026-12-04T07:43:00.803Z",
+      "resolvedRef": "db536bde520be6d89becff2ac203f74000edb127",
+      "resolvedAt": "2026-12-05T20:09:30.207Z",
       "skills": {
         "grilling": {
-          "integrity": "sha256-f51b8d5b32e80943ca65882933d5adf8bc85135ed4b3ff76d33a8d8d9f331b87"
+          "integrity": "sha256-fcf7e29a216cb8a4a81eb86b569e00fa69cbffb5975e6d74e36de4f270c7f9b2"
         }
       },
       "skillSelection": [
